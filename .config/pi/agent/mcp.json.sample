@@ -24,7 +24,8 @@
       "env": {
         "GHIDRA_INSTALL_DIR": "!echo \"$(brew --prefix ghidra)/libexec\"",
         "REA_APKTOOL_COMMAND": "!echo \"$(brew --prefix)/bin/apktool\"",
-        "REA_WABT_BIN_DIRECTORY": "!echo \"$(brew --prefix wabt)/bin\""
+        "REA_WABT_BIN_DIRECTORY": "!echo \"$(brew --prefix wabt)/bin\"",
+        "REA_JADX_MCP_JAR": "!echo \"$HOME/.local/share/rea/jadx-headless-mcp-0.8.0-all.jar\""
       },
       "description": "REA reverse engineering: native binaries via Ghidra, Electron/JS bundles, APK/IPA/DMG archives, firmware, browser and Electron runtime capture",
       "exposure": "codemode"
