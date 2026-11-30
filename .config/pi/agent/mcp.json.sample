@@ -1,5 +1,10 @@
 {
   "mcpServers": {
+    "<<<mcp-with-oauth>>>": {
+      "url": "<<<streamable HTTP endpoint, the /mcp one, not /sse>>>",
+      "description": "<<<description of the mcp>>>",
+      "exposure": "codemode"
+    },
     "<<<mcp-with-stdio>>>": {
       "command": "<<<one executable such as npx or an absolute path, not a shell string>>>",
       "args": ["<<<one argument per entry>>>"],
@@ -9,9 +14,19 @@
       "description": "<<<description of the mcp>>>",
       "exposure": "codemode"
     },
-    "<<<mcp-with-oauth>>>": {
-      "url": "<<<streamable HTTP endpoint, the /mcp one, not /sse>>>",
-      "description": "<<<description of the mcp>>>",
+    "rea": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "rea-agents@7.0.0",
+        "mcp"
+      ],
+      "env": {
+        "GHIDRA_INSTALL_DIR": "!echo \"$(brew --prefix ghidra)/libexec\"",
+        "REA_APKTOOL_COMMAND": "!echo \"$(brew --prefix)/bin/apktool\"",
+        "REA_WABT_BIN_DIRECTORY": "!echo \"$(brew --prefix wabt)/bin\""
+      },
+      "description": "REA reverse engineering: native binaries via Ghidra, Electron/JS bundles, APK/IPA/DMG archives, firmware, browser and Electron runtime capture",
       "exposure": "codemode"
     }
   }
