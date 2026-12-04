@@ -31,7 +31,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -220,7 +220,11 @@ export const TUNING = {
 	structuredTypes:
 		"^(Product|Article|NewsArticle|BlogPosting|TechArticle|FAQPage|QAPage|Recipe|SoftwareApplication|Offer|AggregateOffer|Dataset|Book)$",
 
-	/** Browser process. */
+	/**
+	 * Browser process. One per render, killed afterwards; there is no pool. A pooled instance
+	 * would save the measured 1.3 s startup, which is small next to a 6-15 s render and not
+	 * worth the lifetime bugs until it is.
+	 */
 	browser: {
 		/**
 		 * Absolute paths tried in order, then bare names looked up on `PATH`.
@@ -257,18 +261,53 @@ export const TUNING = {
 		startupRetryDelayMs: 1_000,
 		commandTimeoutMs: 30_000,
 		/**
-		 * One browser per render, killed afterwards. A pooled instance would save the
-		 * measured 1.3 s startup, which is small next to a 6-15 s render and not worth
-		 * the lifetime bugs until it is.
-		 */
-		reuse: false,
-		/**
 		 * Browsers alive at once; later renders queue. MagPi fetches a batch of URLs in
 		 * parallel and any of them may escalate, so this bounds a batch of shells to two
 		 * Firefox processes. Not measured: a queued render still counts against MagPi's 90 s
 		 * per-fetch deadline, which is what keeps this above one.
 		 */
 		maxConcurrent: 2,
+	},
+
+	/** `interactive: true`: a visible window, read once the person at it confirms in pi. */
+	interactive: {
+		/** How long the confirm dialog waits for the person at the window. Not measured. */
+		waitForUserMs: 600_000,
+	},
+
+	/** What a caller can ask for beside the markdown: the rendered HTML and a screenshot. */
+	capture: {
+		/**
+		 * HTML longer than this is cut in the tool result; the whole document is saved beside
+		 * the `/magpi-render` output either way. Not measured: 50,000 characters is roughly
+		 * 15,000 tokens, the most one page's markup should cost a turn.
+		 */
+		htmlInlineMaxChars: 50_000,
+		/**
+		 * Failed requests listed in a tool result, and how much of each URL. Not measured. A
+		 * page whose widget never appears (a .onion CAPTCHA page's reCAPTCHA) only explains
+		 * itself through these; the list says which request and why.
+		 */
+		maxFailedRequests: 30,
+		failedUrlMaxChars: 200,
+		/**
+		 * Errors meaning the page or the browser cancelled the request itself, counted rather
+		 * than listed. Measured: 15 of a Google results page's 17 failures were these, telemetry
+		 * beacons dropped on navigation, burying the two that mattered (HTTP 429 and 403).
+		 */
+		cancelledErrors: ["NS_ERROR_ABORT", "NS_BINDING_ABORTED"],
+		/** Settling scrolls the page down; after scrolling back to the top, this lets it repaint. Not measured. */
+		repaintMs: 300,
+		/** Dropped from the profile when a screenshot is wanted, since it blocks every image. */
+		imagePrefPattern: "permissions.default.image",
+		/**
+		 * Captures (PNG, HTML) kept per cache directory; older ones are deleted on each save, so
+		 * the cache cannot grow without bound. Measured captures ran 6-150 KB, so this is a few
+		 * MB at most. A capture is overwritten per URL, so this counts distinct pages.
+		 */
+		keepFiles: 40,
+		/** What `pruneCaptures` may delete; `/magpi-render`'s markdown and tor's data stay. */
+		extensions: ["png", "html"],
 	},
 
 	/** Refusing to return a shell. */
@@ -283,7 +322,13 @@ export const TUNING = {
 		frameMinChars: 200,
 		/** Signals in the rendered text that name *why* it is empty. */
 		loginPattern: "(로그인|로그인이 필요|sign in|log in|login required|create an account)",
-		botPattern: "(are you a robot|captcha|cloudflare|just a moment|access denied|unusual traffic)",
+		/**
+		 * "security check" and "one more step" are from a .onion search engine's CAPTCHA page,
+		 * whose short variant never says "captcha" (measured: 72 characters, reported as
+		 * "nothing settled" instead of a bot check).
+		 */
+		botPattern:
+			"(are you a robot|captcha|cloudflare|just a moment|access denied|unusual traffic|security check|one more step|verify you are human)",
 	},
 
 	/**
@@ -462,20 +507,35 @@ export interface SettleFacts {
 	challenge?: boolean;
 	/** A frame can still scroll to load more; see `TUNING.scroll`. */
 	scrolling?: boolean;
+	/**
+	 * A person confirmed the window shows the page. Then stable text is enough: the network
+	 * and bot-check conditions are dropped. Measured: on reCAPTCHA's demo the solved page never
+	 * went network-quiet and was read at the cap, 25 s under Firefox and 60 s under Tor.
+	 */
+	confirmed?: boolean;
 }
 
 /** The settle rule, kept separate from the loop so its truth table can be tested. */
 export function shouldSettle(facts: SettleFacts, maxWaitMs = TUNING.settle.maxWaitMs): boolean {
 	if (facts.elapsedMs >= maxWaitMs) return true; // caller reports the cap as suspicious
+	const network = facts.confirmed || (facts.quietForMs >= TUNING.settle.networkIdleMs && facts.inflight === 0);
 	return (
 		facts.elapsedMs >= TUNING.settle.minWaitMs &&
 		facts.stableRounds >= TUNING.settle.stableRounds &&
-		facts.quietForMs >= TUNING.settle.networkIdleMs &&
-		facts.inflight === 0 &&
+		network &&
 		facts.totalText > 0 &&
-		!facts.challenge &&
+		!(facts.challenge && !facts.confirmed) &&
 		!facts.scrolling
 	);
+}
+
+/**
+ * Whether a finished render is to be reported as a bot check. Never after a person confirmed
+ * the window: their word outranks wording, and a solved page can name its CAPTCHA (measured:
+ * hCaptcha's success page says `hcaptcha.com` and was reported as a bot check).
+ */
+export function reportsChallenge(text: string, confirmed: boolean): boolean {
+	return !confirmed && isChallenge(text, text.length);
 }
 
 /** Whether the page on screen is a bot check that may still navigate to the real one. */
@@ -606,6 +666,39 @@ export function emptyDetail(
 	return status === undefined ? detail : `${detail} (HTTP ${status})`;
 }
 
+/**
+ * The page's own text: the rendered plain text without the `# <url>` heading
+ * `assembleMarkdown` puts first. Verdicts read this, not the document: a URL is not page
+ * text, and one containing "recaptcha" read as a bot check (measured: Google's reCAPTCHA
+ * demo, solved in an interactive window, was reported as "served a bot check").
+ */
+export function pageText(plain: string, href: string): string {
+	const heading = `# ${href}`;
+	return plain.startsWith(heading) ? plain.slice(heading.length).trim() : plain;
+}
+
+/**
+ * Below this a render is empty. A person at an interactive window has confirmed the page
+ * shows its content, so any text counts there: the reCAPTCHA demo's success page is 31
+ * characters.
+ */
+export function minCharsFor(interactive: boolean): number {
+	return interactive ? 1 : TUNING.empty.minChars;
+}
+
+/**
+ * Furniture, not content: an ad syncframe, about:blank, or a chat widget. In an interactive
+ * render only a frame without text is: the person saw the page, and a short frame can be what
+ * explains it (measured: reCAPTCHA's "automated queries" refusal sits in its own iframe and
+ * was dropped, leaving only the form).
+ */
+export function isFurniture(frame: { visibleLen: number; plainLen: number; markdown: string }, interactive = false): boolean {
+	if (interactive) return frame.markdown.trim().length === 0;
+	const min = TUNING.empty.frameMinChars;
+	if (frame.visibleLen < min && frame.markdown.trim().length === 0) return true;
+	return frame.visibleLen < min && frame.plainLen < min;
+}
+
 /** Firefox quit before announcing its BiDi port: the one startup failure worth retrying. */
 export class BrowserExited extends Error {}
 
@@ -682,8 +775,8 @@ export function learnedStorePath(): string {
 }
 
 /** Learned hosts are state, render artefacts are cache; neither belongs in the dotfiles-tracked agent dir. */
-function xdgDir(variable: "XDG_STATE_HOME" | "XDG_CACHE_HOME", fallback: string): string {
-	return join(process.env[variable] || join(homedir(), fallback), "pi", "magpi-render");
+function xdgDir(variable: "XDG_STATE_HOME" | "XDG_CACHE_HOME", fallback: string, app = "magpi-render"): string {
+	return join(process.env[variable] || join(homedir(), fallback), "pi", app);
 }
 
 export function loadLearned(path = learnedStorePath()): LearnedStore {
@@ -1433,8 +1526,10 @@ export function readabilityPath(): string {
  * A rendered page runs from 7 KB to 60 KB, too much for a TUI, and a custom message
  * without a registered renderer does not appear at all. A file can be read, grepped and
  * diffed; the name is stable per url, so a re-render overwrites instead of accumulating.
+ * The captured HTML and screenshot sit beside it under the same name. `app` names the
+ * cache directory, so another browser's renders (`tor-render.ts`) keep their own.
  */
-export function renderArtifactPath(url: string): string {
+export function renderArtifactPath(url: string, extension = "md", app = "magpi-render"): string {
 	let host = "page";
 	try {
 		host = new URL(url).host.replace(/[^a-z0-9.-]/gi, "-") || "page";
@@ -1442,7 +1537,7 @@ export function renderArtifactPath(url: string): string {
 		// unparseable url: the hash still makes the name unique
 	}
 	const hash = createHash("sha256").update(url).digest("hex").slice(0, 8);
-	return join(xdgDir("XDG_CACHE_HOME", ".cache"), `${host}-${hash}.md`);
+	return join(xdgDir("XDG_CACHE_HOME", ".cache", app), `${host}-${hash}.${extension}`);
 }
 
 /**
@@ -1478,14 +1573,192 @@ export interface RenderOutcome {
 	blocked: number;
 	tables: number;
 	structured: number;
+	/** The page still reads like a bot check (`isChallenge`): what came back is the check, not the page. */
+	challenge?: boolean;
+	/** Requests that failed or never answered, tracker blocks and cancellations excluded; see `RequestLog`. */
+	failedRequests?: FailedRequest[];
+	cancelledRequests?: number;
+	/** The main document's DOM after scripts ran, when `capture.html` asked for it. */
+	html?: string;
+	/** Base64 PNG of the top of the page, when `capture.screenshot` asked for it. */
+	screenshot?: string;
+}
+
+/** How one render launches the browser, and what it hands back beside the markdown. */
+export interface RenderOptions {
+	/** Profile prefs; `TUNING.browser.prefs` when absent. */
+	prefs?: readonly string[];
+	/** Added to the browser's environment. */
+	env?: Record<string, string>;
+	capture?: { html?: boolean; screenshot?: boolean };
+	/**
+	 * A visible window instead of headless, for a page only a person can get past (a
+	 * CAPTCHA). After navigating, the render waits for `waitForUser`, which resolves true once
+	 * the person says the page shows its content and false to give up; only then does it
+	 * settle and read. The person's word is the signal because no wording rule recognises
+	 * every check page, and reading too early returns the check.
+	 */
+	interactive?: { waitForUser: () => Promise<boolean> };
+	/** False turns off request interception, and with it `TUNING.block`. */
+	intercept?: boolean;
+}
+
+/**
+ * The profile's prefs, without the image block when a screenshot is wanted or a person is
+ * looking: a page without images is not what it looks like, and an image CAPTCHA cannot be
+ * solved without them.
+ */
+export function profilePrefs(prefs: readonly string[], capture: RenderOptions["capture"] = {}, interactive = false): string[] {
+	return capture.screenshot || interactive
+		? prefs.filter((pref) => !pref.includes(TUNING.capture.imagePrefPattern))
+		: [...prefs];
+}
+
+/** The browser's command line: `TUNING.browser.args`, without `--headless` when a person needs the window. */
+export function browserArgs(profile: string, interactive = false): string[] {
+	return [...TUNING.browser.args.filter((arg) => !(interactive && arg === "--headless")), "--profile", profile];
 }
 
 export function describeOutcome(outcome: RenderOutcome): string {
 	return (
 		`${outcome.frames} frame${outcome.frames === 1 ? "" : "s"}, ${outcome.tables} tables, ${outcome.structured} schema.org blocks, ` +
 		`${outcome.blocked} trackers blocked, settled in ${(outcome.settleMs / 1000).toFixed(1)}s` +
-		`${outcome.hitCap ? " (hit the wait cap; the page may still have been loading)" : ""}`
+		`${outcome.hitCap ? " (hit the wait cap; the page may still have been loading)" : ""}` +
+		`${outcome.challenge ? "; the page is a bot check (CAPTCHA), not the content asked for" : ""}`
 	);
+}
+
+/**
+ * A render that came back empty, with whatever was captured before the verdict: a caller
+ * that asked to see the page should see what it was, which is how a login wall or a CAPTCHA
+ * is told from a page that is genuinely blank.
+ */
+export class EmptyRender extends Error {
+	readonly text: string;
+	readonly html?: string;
+	readonly screenshot?: string;
+	readonly failedRequests?: FailedRequest[];
+	readonly cancelledRequests?: number;
+	constructor(
+		message: string,
+		text: string,
+		captures: { html?: string; screenshot?: string; failedRequests?: FailedRequest[]; cancelledRequests?: number },
+	) {
+		super(message);
+		this.text = text;
+		this.html = captures.html;
+		this.screenshot = captures.screenshot;
+		this.failedRequests = captures.failedRequests;
+		this.cancelledRequests = captures.cancelledRequests;
+	}
+}
+
+export interface FailedRequest {
+	url: string;
+	/** The browser's error text, `HTTP <status>`, or that no response came by the end. */
+	reason: string;
+}
+
+/**
+ * Every request of one render that did not succeed, from the BiDi network events.
+ *
+ * Requests failed on purpose by `TUNING.block` are left out: they are the tracker block
+ * working, and listing them would bury the failure that explains a page. A redirect keeps
+ * its request id, so a later success clears an earlier failure.
+ */
+export class RequestLog {
+	private readonly urls = new Map<string, string>();
+	private readonly blockedIds = new Set<string>();
+	private readonly failed = new Map<string, FailedRequest>();
+	/**
+	 * Where a request without a response got to, so "no response" can say which side it is
+	 * waiting on: the renderer's own interception, the server's headers, or the body.
+	 */
+	private readonly stage = new Map<
+		string,
+		{ kind: "held" } | { kind: "released" } | { kind: "refused"; message: string } | { kind: "started"; status?: number }
+	>();
+
+	sent(id: string, url: string | undefined): void {
+		if (url) this.urls.set(id, url);
+	}
+
+	block(id: string): void {
+		this.blockedIds.add(id);
+	}
+
+	intercepted(id: string): void {
+		if (!this.stage.has(id)) this.stage.set(id, { kind: "held" });
+	}
+
+	continued(id: string): void {
+		if (this.stage.get(id)?.kind === "held") this.stage.set(id, { kind: "released" });
+	}
+
+	continueFailed(id: string, message: string): void {
+		this.stage.set(id, { kind: "refused", message });
+	}
+
+	started(id: string, status: number | undefined): void {
+		this.stage.set(id, { kind: "started", status });
+	}
+
+	private unanswered(id: string): string {
+		const stage = this.stage.get(id);
+		switch (stage?.kind) {
+			case "held":
+				return "no response; still held by the renderer's request interception (continue not acknowledged)";
+			case "released":
+				return "no response after the renderer's interception released it";
+			case "refused":
+				return `still held by the renderer's request interception; continuing it failed: ${stage.message}`;
+			case "started":
+				return `response began (HTTP ${stage.status ?? "?"}) but did not finish`;
+			default:
+				return "no response by the end of the render";
+		}
+	}
+
+	completed(id: string, status: number | undefined, url?: string): void {
+		if (status !== undefined && status >= 400) this.failed.set(id, { url: url ?? this.urls.get(id) ?? "", reason: `HTTP ${status}` });
+		else this.failed.delete(id);
+	}
+
+	/** Requests the page or browser cancelled itself (`TUNING.capture.cancelledErrors`): counted, not listed. */
+	cancelled = 0;
+
+	errored(id: string, errorText: string | undefined, url?: string): void {
+		if (this.blockedIds.has(id)) return;
+		if ((TUNING.capture.cancelledErrors as readonly string[]).includes(errorText ?? "")) {
+			this.failed.delete(id);
+			this.cancelled += 1;
+			return;
+		}
+		this.failed.set(id, { url: url ?? this.urls.get(id) ?? "", reason: errorText || "network error" });
+	}
+
+	/** The failures, then requests still open (`pending`) as having had no response. */
+	failures(pending: Iterable<string> = []): FailedRequest[] {
+		const out = [...this.failed.values()];
+		for (const id of pending) {
+			if (this.failed.has(id) || this.blockedIds.has(id)) continue;
+			out.push({ url: this.urls.get(id) ?? "", reason: this.unanswered(id) });
+		}
+		return out.filter((entry) => entry.url && !entry.url.startsWith("data:"));
+	}
+}
+
+/** The failed requests as a tool result section, or "" when there are none. Cancelled ones are only counted. */
+export function failedRequestsText(failed: readonly FailedRequest[] | undefined, cancelled = 0): string {
+	if (!failed || failed.length === 0) return "";
+	const { maxFailedRequests: max, failedUrlMaxChars: width } = TUNING.capture;
+	const shown = failed.slice(0, max).map((entry) => {
+		const url = entry.url.length > width ? `${entry.url.slice(0, width)}...` : entry.url;
+		return `- ${entry.reason}: ${url}`;
+	});
+	const more = failed.length > max ? `, the first ${max} shown` : "";
+	const skipped = cancelled > 0 ? `; ${cancelled} cancelled by the page or browser, not listed` : "";
+	return `Requests that failed while rendering (${failed.length}${more}; tracker blocks not included${skipped}):\n${shown.join("\n")}`;
 }
 
 /** `TUNING.browser.maxConcurrent` browsers at once; the rest wait their turn in order. */
@@ -1504,14 +1777,15 @@ async function withBrowserSlot<T>(work: () => Promise<T>): Promise<T> {
 	}
 }
 
-function render(
+export function render(
 	url: string,
 	binary: string,
 	config: RenderConfig,
 	signal: AbortSignal | undefined,
 	onUpdate: ((text: string) => void) | undefined,
+	options: RenderOptions = {},
 ): Promise<RenderOutcome> {
-	return withBrowserSlot(() => renderNow(url, binary, config, signal, onUpdate));
+	return withBrowserSlot(() => renderNow(url, binary, config, signal, onUpdate, options));
 }
 
 async function renderNow(
@@ -1520,6 +1794,7 @@ async function renderNow(
 	config: RenderConfig,
 	signal: AbortSignal | undefined,
 	onUpdate: ((text: string) => void) | undefined,
+	options: RenderOptions,
 ): Promise<RenderOutcome> {
 	const target = new URL(url);
 	const pageDomain = registrableDomain(target.host);
@@ -1529,7 +1804,11 @@ async function renderNow(
 	const maxWaitMs = config.maxWaitMs ?? TUNING.settle.maxWaitMs;
 
 	const profile = mkdtempSync(join(tmpdir(), "magpi-render-"));
-	writeFileSync(join(profile, "user.js"), TUNING.browser.prefs.join("\n"), "utf8");
+	writeFileSync(
+		join(profile, "user.js"),
+		profilePrefs(options.prefs ?? TUNING.browser.prefs, options.capture, options.interactive !== undefined).join("\n"),
+		"utf8",
+	);
 	let child: ChildProcess | undefined;
 	let socket: RawWebSocket | undefined;
 	const cleanup = () => {
@@ -1543,8 +1822,9 @@ async function renderNow(
 	try {
 		const wsUrl = await retryStartup(() => {
 			child?.kill("SIGKILL");
-			const launched = spawn(binary, [...TUNING.browser.args, "--profile", profile], {
+			const launched = spawn(binary, browserArgs(profile, options.interactive !== undefined), {
 				stdio: ["ignore", "pipe", "pipe"],
+				env: { ...process.env, ...options.env },
 			});
 			child = launched;
 			let stderr = "";
@@ -1584,6 +1864,7 @@ async function renderNow(
 		 * page to the cap). A failed request leaves when it is failed; a redirect keeps its id.
 		 */
 		const inflight = new Map<string, number>();
+		const requestLog = new RequestLog();
 		const pendingRequests = () => {
 			const cutoff = Date.now() - TUNING.settle.staleRequestMs;
 			let count = 0;
@@ -1604,7 +1885,9 @@ async function renderNow(
 				const params = message.params as { isBlocked?: boolean; request?: { request?: string; url?: string } } | undefined;
 				const request = params?.request?.request;
 				if (request && !inflight.has(request)) inflight.set(request, Date.now());
+				if (request) requestLog.sent(request, params?.request?.url);
 				if (params?.isBlocked && request) {
+					requestLog.intercepted(request);
 					let host = "";
 					try {
 						host = new URL(params.request?.url ?? "").hostname;
@@ -1615,18 +1898,44 @@ async function renderNow(
 					if (fail) {
 						blocked += 1;
 						inflight.delete(request);
+						requestLog.block(request);
 					}
 					// A request already gone (navigated away, cancelled) answers "no such request".
-					send(fail ? "network.failRequest" : "network.continueRequest", { request }).catch(() => {});
+					// Its outcome is recorded rather than dropped: a request whose continue fails stays
+					// paused for good, and reads as "no response" without saying why.
+					send(fail ? "network.failRequest" : "network.continueRequest", { request }).then(
+						() => {
+							if (!fail) requestLog.continued(request);
+						},
+						(error: Error) => {
+							if (!fail) requestLog.continueFailed(request, error.message);
+						},
+					);
 				}
+				return;
+			}
+			if (method === "network.responseStarted") {
+				const params = message.params as { request?: { request?: string }; response?: { status?: number } } | undefined;
+				if (params?.request?.request) requestLog.started(params.request.request, params.response?.status);
 				return;
 			}
 			if (method === "network.responseCompleted" || method === "network.fetchError") {
 				responses += 1;
 				const params = message.params as
-					| { context?: string; navigation?: string | null; response?: ResponseFacts; request?: { request?: string; url?: string } }
+					| {
+							context?: string;
+							navigation?: string | null;
+							response?: ResponseFacts;
+							request?: { request?: string; url?: string };
+							errorText?: string;
+					  }
 					| undefined;
-				if (params?.request?.request) inflight.delete(params.request.request);
+				const requestId = params?.request?.request;
+				if (requestId) {
+					inflight.delete(requestId);
+					if (method === "network.fetchError") requestLog.errored(requestId, params?.errorText, params?.request?.url);
+					else requestLog.completed(requestId, params?.response?.status, params?.response?.url ?? params?.request?.url);
+				}
 				if (params?.navigation && params.context && params.response) {
 					navigationStatus.set(params.context, params.response.status);
 				}
@@ -1659,10 +1968,15 @@ async function renderNow(
 
 		await send("session.new", { capabilities: {} });
 		await send("session.subscribe", {
-			events: ["network.beforeRequestSent", "network.responseCompleted", "network.fetchError"],
+			events: ["network.beforeRequestSent", "network.responseStarted", "network.responseCompleted", "network.fetchError"],
 		});
 		// Every request pauses until the handler above continues or fails it.
-		if (TUNING.block.enabled) await send("network.addIntercept", { phases: ["beforeRequestSent"] });
+		// Off whenever a person is at the window: interception stalled reCAPTCHA's scripts under
+		// Tor Browser in 6 of 6 runs (see `tor-render.ts`), and the widget is what the window is
+		// for. Not measured under plain Firefox; a few trackers more is the cheaper risk.
+		if (TUNING.block.enabled && options.intercept !== false && !options.interactive) {
+			await send("network.addIntercept", { phases: ["beforeRequestSent"] });
+		}
 		type TreeNode = { context?: string; url?: string; children?: TreeNode[] };
 		const flatten = (nodes: TreeNode[] | undefined, depth = 0, out: { context: string; url: string; depth: number }[] = []) => {
 			for (const node of nodes ?? []) {
@@ -1717,8 +2031,17 @@ async function renderNow(
 			return total;
 		};
 
-		const start = Date.now();
+		let start = Date.now();
 		await send("browsingContext.navigate", { context: root, url: target.href, wait: "none" }, 15_000);
+		if (options.interactive) {
+			onUpdate?.(`waiting for you in the browser window: ${target.host}`);
+			const aborted = new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(false), { once: true }));
+			if (!(await Promise.race([options.interactive.waitForUser(), aborted]))) {
+				throw new Error(`Gave up on ${target.href}: the browser window was not confirmed`);
+			}
+			// The settle rules apply from the person's confirmation, not from the navigation.
+			start = Date.now();
+		}
 
 		let last = -1;
 		let stable = 0;
@@ -1738,6 +2061,7 @@ async function renderNow(
 				totalText: total,
 				challenge: isChallenge(heads, total),
 				scrolling: !scrolledToEnd,
+				confirmed: options.interactive !== undefined,
 			};
 			onUpdate?.(`rendering ${target.host}: ${total} chars, ${responses} responses, ${blocked} blocked`);
 			if (facts.elapsedMs >= maxWaitMs || !shouldSettle(facts, maxWaitMs)) continue;
@@ -1770,9 +2094,7 @@ async function renderNow(
 			} catch {
 				continue;
 			}
-			// Furniture, not content: an ad syncframe, about:blank, or a chat widget.
-			if (converted.visibleLen < TUNING.empty.frameMinChars && converted.markdown.trim().length === 0) continue;
-			if (converted.visibleLen < TUNING.empty.frameMinChars && converted.plainLen < TUNING.empty.frameMinChars) continue;
+			if (isFurniture(converted, options.interactive !== undefined)) continue;
 			const structured = await evaluate<{ blocks: unknown[]; og: Record<string, string> }>(
 				frame.context,
 				structuredScript(),
@@ -1798,16 +2120,47 @@ async function renderNow(
 
 		const markdown = assembleMarkdown(target.href, frames);
 		const plain = markdown.replace(/<!--[\s\S]*?-->/g, "").replace(/\s+/g, " ").trim();
-		if (plain.length < TUNING.empty.minChars) {
-			const detail = emptyDetail(classifyEmpty(plain), hitCap, maxWaitMs, navigationStatus.get(root));
-			throw new Error(
+
+		// Captured before the empty verdict, so a failed render can still show what it got.
+		// A capture that fails costs that capture, not the render's answer.
+		let html: string | undefined;
+		if (options.capture?.html) {
+			try {
+				html = await evaluate<string>(root, "JSON.stringify(document.documentElement ? document.documentElement.outerHTML : '')");
+			} catch {}
+		}
+		let screenshot: string | undefined;
+		if (options.capture?.screenshot) {
+			try {
+				await evaluate(
+					root,
+					"(() => { scrollTo(0, 0); if (window.__magpiScroller) window.__magpiScroller.scrollTop = 0; return 'null'; })()",
+				);
+				await new Promise((resolve) => setTimeout(resolve, TUNING.capture.repaintMs));
+				screenshot = (await send<{ data: string }>("browsingContext.captureScreenshot", { context: root, origin: "viewport" }))
+					.data;
+			} catch {}
+		}
+
+		const failedRequests = requestLog.failures(inflight.keys());
+		const text = pageText(plain, target.href);
+		if (plain.length < minCharsFor(options.interactive !== undefined)) {
+			const detail = emptyDetail(classifyEmpty(text), hitCap, maxWaitMs, navigationStatus.get(root));
+			throw new EmptyRender(
 				`Rendered ${target.href} and got ${plain.length} characters: ${detail}. ` +
 					"Reporting this rather than caching an empty document.",
+				text,
+				{ html, screenshot, failedRequests, cancelledRequests: requestLog.cancelled },
 			);
 		}
 
 		const structuredBlocks = frames.flatMap((f) => f.structured).filter((block) => block != null);
 		return {
+			html,
+			screenshot,
+			failedRequests,
+			challenge: reportsChallenge(text, options.interactive !== undefined),
+			cancelledRequests: requestLog.cancelled,
 			markdown,
 			frames: frames.length,
 			settleMs,
@@ -2021,6 +2374,182 @@ export function webpageHandler(deps: WebpageDeps): MagpiHandlerLike {
 	return handler;
 }
 
+// ---------------------------------------------------------------- tool results
+
+export type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+/**
+ * A render as a tool result: the markdown, then whatever the caller asked for beside it.
+ *
+ * Captures are also written beside `/magpi-render`'s output under the same name, so a
+ * screenshot can be attached elsewhere and HTML cut for the turn can be read whole; the
+ * result names the paths. A failed write costs the copy, not the answer.
+ */
+export function renderContent(url: string, outcome: RenderOutcome, footer: string, app = "magpi-render"): ContentBlock[] {
+	return [{ type: "text", text: `${outcome.markdown}\n\n<!-- ${footer} -->` }, ...captureBlocks(url, outcome, app)];
+}
+
+/**
+ * An empty render as a tool result that still carries the captures asked for, marked as
+ * an error; undefined when there is nothing to show, so the caller rethrows as before.
+ */
+export function failureResult(
+	url: string,
+	error: unknown,
+	app = "magpi-render",
+): { content: ContentBlock[]; details: Record<string, never>; isError: true } | undefined {
+	if (!(error instanceof EmptyRender)) return undefined;
+	if (error.html === undefined && error.screenshot === undefined && !error.failedRequests?.length) return undefined;
+	const shown = error.text ? `\n\nText on the page: ${error.text}` : "\n\nThe page held no text.";
+	return {
+		content: [{ type: "text", text: `${error.message}${shown}` }, ...captureBlocks(url, error, app)],
+		details: {},
+		isError: true,
+	};
+}
+
+/**
+ * Deletes all but the newest `TUNING.capture.keepFiles` captures in `dir`, by modification
+ * time. Only files with a capture extension are touched. Failures are ignored: a capture
+ * left over costs space, not the answer.
+ */
+export function pruneCaptures(dir: string, keep: number = TUNING.capture.keepFiles): void {
+	try {
+		const wanted = new RegExp(`\\.(${TUNING.capture.extensions.join("|")})$`);
+		const captures = readdirSync(dir)
+			.filter((name) => wanted.test(name))
+			.map((name) => ({ path: join(dir, name), mtime: statSync(join(dir, name)).mtimeMs }))
+			.sort((a, b) => b.mtime - a.mtime);
+		for (const old of captures.slice(keep)) rmSync(old.path, { force: true });
+	} catch {}
+}
+
+function captureBlocks(
+	url: string,
+	captured: { html?: string; screenshot?: string; failedRequests?: FailedRequest[]; cancelledRequests?: number },
+	app: string,
+): ContentBlock[] {
+	const blocks: ContentBlock[] = [];
+	const failed = failedRequestsText(captured.failedRequests, captured.cancelledRequests);
+	if (failed) blocks.push({ type: "text", text: failed });
+	const save = (extension: string, data: string | Buffer): string => {
+		const path = renderArtifactPath(url, extension, app);
+		try {
+			mkdirSync(join(path, ".."), { recursive: true });
+			writeFileSync(path, data);
+			pruneCaptures(join(path, ".."));
+			return path;
+		} catch (error) {
+			return `(not saved: ${(error as Error).message})`;
+		}
+	};
+	if (captured.html !== undefined) {
+		const path = save("html", captured.html);
+		const max = TUNING.capture.htmlInlineMaxChars;
+		const cut = captured.html.length > max;
+		blocks.push({
+			type: "text",
+			text:
+				`Rendered HTML of the main document (its DOM after scripts ran; frames not included), ` +
+				`${captured.html.length} characters${cut ? `, the first ${max} shown` : ""}. Full copy: ${path}\n\n` +
+				`\`\`\`\`html\n${cut ? captured.html.slice(0, max) : captured.html}\n\`\`\`\``,
+		});
+	}
+	if (captured.screenshot !== undefined) {
+		const path = save("png", Buffer.from(captured.screenshot, "base64"));
+		blocks.push(
+			{ type: "text", text: `Screenshot of the top of the page (one viewport): ${path}` },
+			{ type: "image", data: captured.screenshot, mimeType: "image/png" },
+		);
+	}
+	return blocks;
+}
+
+export interface FetchParams {
+	url: string;
+	html?: boolean;
+	screenshot?: boolean;
+	interactive?: boolean;
+}
+
+/** The fetch tools' parameters as plain JSON Schema; `browser` names whose window `interactive` opens. */
+export function fetchProperties(browser: string): Record<keyof FetchParams, { type: "string" | "boolean"; description: string }> {
+	return {
+		url: { type: "string", description: "URL to render (scheme optional, https assumed)" },
+		html: {
+			type: "boolean",
+			description: "Also return the main document's HTML as rendered (after scripts ran). Only when the markdown is not enough.",
+		},
+		screenshot: {
+			type: "boolean",
+			description: "Also return a PNG screenshot of the top of the page. Only when how the page looks matters.",
+		},
+		interactive: {
+			type: "boolean",
+			description:
+				`Open a visible ${browser} window on this machine and wait (up to 10 minutes) until the user, after solving a ` +
+				"CAPTCHA or check in it, confirms in pi; then read the page. Only when the user asks for it.",
+		},
+	};
+}
+
+/**
+ * TypeBox is a dependency of pi, not of this directory, and a local extension
+ * cannot resolve packages under `npm/node_modules` (measured: bare imports fail with
+ * ERR_MODULE_NOT_FOUND). A tool schema is plain JSON Schema at runtime, so the
+ * literal works whether or not the import resolves.
+ */
+export async function fetchParameters(browser: string): Promise<unknown> {
+	const properties = fetchProperties(browser);
+	try {
+		const { Type } = (await import("typebox")) as {
+			Type: Record<"Object" | "String" | "Boolean" | "Optional", (value?: unknown) => unknown>;
+		};
+		return Type.Object(
+			Object.fromEntries(
+				Object.entries(properties).map(([name, { type, description }]) => [
+					name,
+					type === "string" ? Type.String({ description }) : Type.Optional(Type.Boolean({ description })),
+				]),
+			),
+		);
+	} catch {
+		return { type: "object", properties, required: ["url"] };
+	}
+}
+
+type ConfirmUi = {
+	confirm(title: string, message: string, options?: { timeout?: number; signal?: AbortSignal }): Promise<boolean>;
+};
+
+/**
+ * The render's `interactive` option for a tool call, or undefined when not asked for. Its
+ * dialog resolves true on confirm and false on cancel, timeout or an aborted call. Throws
+ * before anything is launched when this pi has no dialogs: nobody could say the window is done.
+ */
+export function interactiveOption(
+	asked: boolean | undefined,
+	ctx: { hasUI?: boolean; ui: ConfirmUi } | undefined,
+	tool: string,
+	browser: string,
+	url: string,
+	signal: AbortSignal | undefined,
+): RenderOptions["interactive"] {
+	if (asked !== true) return undefined;
+	if (!ctx?.hasUI) throw new Error(`${tool} interactive needs pi's interactive UI to confirm the window; this mode has none`);
+	const { ui } = ctx;
+	return {
+		waitForUser: () =>
+			ui.confirm(
+				`${browser}: finish the check in its window`,
+				`${url}\nConfirm once the window shows the page's content; cancel to give up.`,
+				{ timeout: TUNING.interactive.waitForUserMs, signal },
+			),
+	};
+}
+
+export const normalizeUrl = (raw: string): string => (/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`);
+
 // ---------------------------------------------------------------- extension
 
 export default async function (pi: ExtensionAPI) {
@@ -2035,28 +2564,7 @@ export default async function (pi: ExtensionAPI) {
 	if (!startup.enabled) return;
 	if (!browserLookup.find(startup.browserBinary)) return;
 
-	/**
-	 * TypeBox is a dependency of pi, not of this directory, and a local extension
-	 * cannot resolve packages under `npm/node_modules` (measured: bare imports fail with
-	 * ERR_MODULE_NOT_FOUND). A tool schema is plain JSON Schema at runtime, so the
-	 * literal works whether or not the import resolves.
-	 */
-	let parameters: unknown;
-	try {
-		const { Type } = (await import("typebox")) as { Type: { Object: (p: unknown) => unknown; String: (o?: unknown) => unknown; Optional: (s: unknown) => unknown } };
-		parameters = Type.Object({
-			url: Type.String({ description: "URL to render (scheme optional, https assumed)" }),
-		});
-	} catch {
-		parameters = {
-			type: "object",
-			properties: { url: { type: "string", description: "URL to render (scheme optional, https assumed)" } },
-			required: ["url"],
-		};
-	}
-
-	const normalize = (raw: string): string => (/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`);
-	const describe = describeOutcome;
+	const parameters = await fetchParameters("Firefox");
 
 	const active = (ctx: ExtensionContext) => {
 		const config = loadConfig(ctx.cwd, ctx.isProjectTrusted());
@@ -2074,24 +2582,38 @@ export default async function (pi: ExtensionAPI) {
 			"Use when magpi_fetch returned a near-empty page, boilerplate only, or a shell without the data you asked for. " +
 			"Waits for the page to stop changing, reads every frame (iframes included), converts tables to markdown, and " +
 			"lifts schema.org data. Costs a browser launch and 6-15 seconds, so it is the escalation and not the default. " +
+			"Returns markdown; `html` adds the rendered HTML and `screenshot` a PNG of the top of the page. " +
+			"`interactive` opens a visible window for the user to get past a CAPTCHA, and needs the user at this machine. " +
 			"Throws rather than return an empty document, naming a login wall or bot check when that is what happened.",
 		promptSnippet: "Read a JavaScript-rendered page through Firefox when magpi_fetch comes back thin",
 		promptGuidelines: [
 			"Reach for magpi_fetch_rendered only after magpi_fetch returns a page that is empty, boilerplate, or missing the content the page visibly has. It costs a browser launch and up to 15 seconds.",
 			"Say in the answer that the content came from a rendered page, since it is a different source from the server's HTML.",
+			"Call magpi_fetch_rendered with interactive: true only when the user asks for it, typically after it returned a bot check or CAPTCHA; the user has to be at this machine to solve it in the window.",
 		],
 		parameters: parameters as never,
-		async execute(_toolCallId, params: { url: string }, signal, onUpdate, ctx) {
+		async execute(_toolCallId, params: FetchParams, signal, onUpdate, ctx) {
 			const ready = active(ctx);
 			if (!ready) throw new Error("magpi_fetch_rendered is unavailable: no Firefox binary was found (see magpi-render.json)");
-			const url = normalize(params.url);
-			const outcome = await render(url, ready.binary, ready.config, signal, (text) =>
-				onUpdate?.({ content: [{ type: "text", text }] }),
-			);
-			return {
-				content: [{ type: "text", text: `${outcome.markdown}\n\n<!-- rendered: ${describe(outcome)} -->` }],
-				details: {},
-			};
+			const url = normalizeUrl(params.url);
+			const interactive = interactiveOption(params.interactive, ctx, "magpi_fetch_rendered", "Firefox", url, signal);
+			const capture = { html: params.html === true, screenshot: params.screenshot === true };
+			let outcome: RenderOutcome;
+			try {
+				outcome = await render(
+					url,
+					ready.binary,
+					ready.config,
+					signal,
+					(text) => onUpdate?.({ content: [{ type: "text", text }] }),
+					{ capture, interactive },
+				);
+			} catch (error) {
+				const failed = failureResult(url, error);
+				if (failed) return failed as never;
+				throw error;
+			}
+			return { content: renderContent(url, outcome, `rendered: ${describeOutcome(outcome)}`), details: {} };
 		},
 	});
 
@@ -2109,14 +2631,14 @@ export default async function (pi: ExtensionAPI) {
 				return;
 			}
 			try {
-				const url = normalize(raw);
+				const url = normalizeUrl(raw);
 				const outcome = await render(url, ready.binary, ready.config, undefined, (text) =>
 					ctx.ui.notify(text, "info"),
 				);
 				const path = renderArtifactPath(url);
 				mkdirSync(join(path, ".."), { recursive: true });
 				writeFileSync(path, outcome.markdown, "utf8");
-				ctx.ui.notify(`🦊 ${describe(outcome)}, ${outcome.markdown.length} bytes -> ${path}`, "success");
+				ctx.ui.notify(`🦊 ${describeOutcome(outcome)}, ${outcome.markdown.length} bytes -> ${path}`, "success");
 				return;
 			} catch (error) {
 				ctx.ui.notify(`🦊 ${(error as Error).message}`, "error");
@@ -2156,7 +2678,7 @@ export default async function (pi: ExtensionAPI) {
 			const binary = browserLookup.find(config.browserBinary);
 			if (!binary) throw new Error("magpi-render: no Firefox binary found (see magpi-render.json)");
 			const outcome = await render(url.href, binary, config, handlerCtx.signal, undefined);
-			return { kind: "rendered", content: `${outcome.markdown}\n\n<!-- rendered: ${describe(outcome)} -->` };
+			return { kind: "rendered", content: `${outcome.markdown}\n\n<!-- rendered: ${describeOutcome(outcome)} -->` };
 		},
 	};
 

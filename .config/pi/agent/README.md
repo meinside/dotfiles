@@ -34,7 +34,8 @@ ledger have no such option and stay.
 | `../cost-tracker/` | no | Cost ledger, one JSONL per day under `YYYY/MM/`. Outside this directory: `~/.pi/cost-tracker` through the symlink. Entries from the Bedrock era contain ARNs |
 | `npm/`, `git/` | no | `pi install` targets for `npm:` and `git:` packages. Each ships its own `.gitignore` with `*` |
 | `~/.cache/pi/claude-usage.json` | no | The last plan usage seen, shared by every running pi session |
-| `~/.local/state/pi/magpi-render/`, `~/.cache/pi/magpi-render/` | no | `extensions/magpi-render.ts`: learned hosts, and `/magpi-render` output |
+| `~/.local/state/pi/magpi-render/`, `~/.cache/pi/magpi-render/` | no | `extensions/magpi-render.ts`: learned hosts, and `/magpi-render` output plus captured HTML and screenshots |
+| `~/.cache/pi/tor-render/` | no | `extensions/tor-render.ts`: tor's data directories (`tor-data-N`), and captured HTML and screenshots |
 | `tmp/pi-telegram/` | no | `@llblab/pi-telegram` runtime, inbox and logs |
 | `install/`, `bin/pi` | no | pi itself, from `pi.dev/install.sh`: `bin/pi` runs `install/releases/<install/current-version>/`. Managed by `pi update`; do not edit |
 | `extensions/subagent/` | yes | Vendored subagent extension ([notes](#vendored-subagent-extension)) |
@@ -48,6 +49,7 @@ ledger have no such option and stay.
 | `extensions/compaction-summary.ts` | yes | Gives the compaction summary room without shrinking the context window ([notes](#compaction-extensions)) |
 | `compaction-summary.json` | no | Optional `extensions/compaction-summary.ts` overrides: `reserveTokens`, `summarizerModel`, `triggerRatio`. Absent means defaults; a Bedrock id belongs here, not in the tracked extension |
 | `extensions/magpi-render.ts` | yes | Reads JavaScript-rendered pages through Firefox over WebDriver BiDi, and takes over MagPi's `webpage` handler to do so inside `magpi_fetch` ([notes](#magpi-renderer)) |
+| `extensions/tor-render.ts` | yes | `tor_fetch`: reads a page through the installed Tor Browser over Tor, `.onion` included ([notes](#tor-renderer)) |
 | `extensions/section-order.ts` | yes | Workaround for pi-claude-bridge's "prompt-capture: no capture" turn failure after `/reload`: keeps custom prompt sections in transcript order. Remove once the bridge fixes it; `check.sh` fails when it does (reason in the file) |
 | `extensions/magpi-handlers.ts` | yes | Local MagPi fetch handlers: reddit, Discourse, naver blog ([notes](#magpi-handlers)) |
 | `AGENTS.md` | yes | [Global instructions](#global-instructions-agentsmd) for every session and subagent |
@@ -84,7 +86,7 @@ pi ships no built-in sub-agents, so tiered model usage comes from the upstream
 - **Upstream repo:** <https://github.com/earendil-works/pi>
 - **Upstream path:** `packages/coding-agent/examples/extensions/subagent/`
 - **Local copy of upstream:** resolved by `tests/lib.ts`'s `piPackageDir()` — `brew --prefix pi-coding-agent`, else the real path of the `pi` binary on `PATH` (npm installs), else that binary's managed-install release (`pi.dev/install.sh`)
-- **Vendored from:** pi 1.7.0
+- **Vendored from:** pi 1.8.0
 
 Each delegation spawns a separate `pi` process with its own context window. Agents
 come from `agents/*.md`.
@@ -349,6 +351,22 @@ Config is `magpi-render.json` (absent means defaults):
   browser, the page is scrolled so lazy content loads, and shadow DOM is read; each is a
   `TUNING` entry.
 
+**What `magpi_fetch_rendered` returns.** Markdown, plus on request:
+
+- **`html: true`** — the main document's rendered HTML; **`screenshot: true`** — a PNG of
+  the top of the page. Both are saved in `~/.cache/pi/magpi-render/` too, and the result
+  names the path; only the newest `TUNING.capture.keepFiles` captures are kept.
+- **Failed requests** are listed after the markdown whenever there are any. Tracker blocks
+  are left out, and requests the page or browser cancelled itself are only counted.
+- **A render too empty to return** still comes back with its captures and failed requests,
+  as an error, so a login wall or a CAPTCHA can be seen for what it is.
+- **`interactive: true`** opens a visible window and reads the page once the user confirms
+  in pi (up to 10 minutes), for a CAPTCHA only a person can solve. The tracker block is off
+  then, any text that holds still counts as the page, every frame with text is read, and it
+  is never reported as a bot check. The pass holds for that call only, the user has to
+  be at the Mac, and pi has to be in a mode with dialogs. `magpi_fetch`'s own escalation
+  never opens a window.
+
 **Escalation inside `magpi_fetch`.** The extension registers its own `webpage` handler,
 which replaces MagPi's by name. It only takes URLs no other handler claims, reads the page
 once (asking for `text/markdown` first, which Cloudflare-fronted sites answer), converts
@@ -365,6 +383,27 @@ handler. The rules are `escalation()`; MagPi still caches and indexes the result
   `"network": { "disabled": true }` in an untracked `.pi/sandbox.json`, and Firefox's own
   sandbox off (`MOZ_DISABLE_CONTENT_SANDBOX=1`): macOS refuses a sandbox inside the
   Seatbelt one, and the content process dies. pi itself needs neither.
+
+## Tor renderer
+
+`extensions/tor-render.ts` registers `tor_fetch`, which reads a page through the
+installed Tor Browser over Tor. Pages are read by `magpi-render.ts`'s renderer, so the
+result and the `html`, `screenshot` and `interactive` options are the same as
+`magpi_fetch_rendered`'s ([above](#magpi-renderer)).
+
+- **Registered only when** `Tor Browser.app` and the `tor` inside it exist (in
+  `/Applications` or `~/Applications`).
+- **No tracker block over Tor**: request interception is off, because it stalled
+  reCAPTCHA's scripts (the measurement is beside `intercept: false`). There is no config
+  file.
+- **tor runs once per pi session**, started by the first call and stopped at
+  `session_shutdown`. It reads the app's `torrc-defaults` but no torrc, so bridges are off.
+  Tunables, and why each design choice was made, are in `TOR_TUNING` and the header of
+  the file.
+- **It is not for anonymity that matters**: automation is visible to the site
+  (`navigator.webdriver`).
+- **It cannot be tested from `bash`**: the sandbox blocks tor's connections. Test it through
+  the tool itself, after a `/reload`.
 
 ## Model tiers
 

@@ -12,7 +12,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -47,6 +47,21 @@ const {
 	configPaths,
 	loadConfig,
 	renderArtifactPath,
+	profilePrefs,
+	browserArgs,
+	pageText,
+	pruneCaptures,
+	reportsChallenge,
+	minCharsFor,
+	isFurniture,
+	interactiveOption,
+	renderContent,
+	failureResult,
+	EmptyRender,
+	RequestLog,
+	failedRequestsText,
+	describeOutcome,
+	fetchProperties,
 	RawWebSocket,
 	isBlockedHost,
 	pageSignals,
@@ -143,6 +158,19 @@ test("settling needs every condition, not any of them", () => {
 	assert.equal(shouldSettle({ ...ok, inflight: 1 }), false, "a request is on the wire");
 	assert.equal(shouldSettle({ ...ok, totalText: 0 }), false, "nothing rendered yet");
 	assert.equal(shouldSettle({ ...ok, challenge: true }), false, "a bot check may still navigate away");
+});
+
+test("after a person confirms the window, stable text settles without the network or bot-check conditions", () => {
+	// The solved reCAPTCHA demo: stable, but its widget keeps the network busy.
+	const solved = { elapsedMs: 5_000, stableRounds: 4, quietForMs: 300, inflight: 2, totalText: 31, challenge: true };
+	assert.equal(shouldSettle(solved), false, "headless keeps waiting, as before");
+	assert.equal(shouldSettle({ ...solved, confirmed: true }), true);
+	assert.equal(shouldSettle({ ...solved, confirmed: true, stableRounds: 1 }), false, "the text must still hold still");
+	assert.equal(shouldSettle({ ...solved, confirmed: true, elapsedMs: 1_000 }), false, "and the minimum wait still applies");
+	// hCaptcha's success page names its CAPTCHA.
+	const success = 'Verification Success! siteverify response data: { "success": true, "hostname": "hcaptcha.com" }';
+	assert.equal(reportsChallenge(success, false), true, "headless: short and says captcha, as before");
+	assert.equal(reportsChallenge(success, true), false, "confirmed: never reported as a bot check");
 });
 
 test("only a short page reading like a bot check holds the settle back", () => {
@@ -340,6 +368,231 @@ test("the command writes to a stable per-url path instead of a custom message", 
 	);
 	assert.notEqual(renderArtifactPath("https://kr.example.com/other"), first);
 	assert.match(renderArtifactPath("not a url"), /magpi-render\/page-[0-9a-f]{8}\.md$/);
+});
+
+test("captures sit beside the markdown under the same name, and another app keeps its own directory", () => {
+	const md = renderArtifactPath("https://example.com/a");
+	assert.equal(renderArtifactPath("https://example.com/a", "png"), md.replace(/\.md$/, ".png"));
+	assert.match(renderArtifactPath("https://example.com/a", "html", "tor-render"), /\/pi\/tor-render\/example\.com-[0-9a-f]{8}\.html$/);
+});
+
+// ---------------------------------------------------------------- captures
+
+test("a screenshot profile loads images, and nothing else about the profile changes", () => {
+	const prefs = [...TUNING.browser.prefs];
+	assert.ok(prefs.some((pref) => pref.includes("permissions.default.image")), "the default profile blocks images");
+	assert.deepEqual(profilePrefs(prefs), prefs);
+	assert.deepEqual(profilePrefs(prefs, { html: true }), prefs, "HTML does not need images");
+	const shot = profilePrefs(prefs, { screenshot: true });
+	assert.ok(!shot.some((pref) => pref.includes("permissions.default.image")));
+	assert.equal(shot.length, prefs.length - 1);
+	assert.deepEqual(profilePrefs(prefs, {}, true), shot, "a person solving an image CAPTCHA needs images too");
+});
+
+test("interactive is off unless asked, refused without dialogs, and its dialog names the window and waits, cancellable", async () => {
+	const seen: Array<{ title: string; message: string; options?: { timeout?: number; signal?: AbortSignal } }> = [];
+	const ui = {
+		confirm: async (title: string, message: string, options?: { timeout?: number; signal?: AbortSignal }) => {
+			seen.push({ title, message, options });
+			return true;
+		},
+	};
+	assert.equal(interactiveOption(undefined, { hasUI: true, ui }, "t", "Firefox", "https://e.com/", undefined), undefined);
+	assert.equal(interactiveOption(false, { hasUI: true, ui }, "t", "Firefox", "https://e.com/", undefined), undefined);
+	assert.throws(
+		() => interactiveOption(true, { hasUI: false, ui }, "magpi_fetch_rendered", "Firefox", "https://e.com/", undefined),
+		/magpi_fetch_rendered interactive needs pi's interactive UI/,
+	);
+	const controller = new AbortController();
+	const option = interactiveOption(true, { hasUI: true, ui }, "t", "Firefox", "https://e.com/", controller.signal);
+	assert.equal(await option?.waitForUser(), true);
+	assert.match(seen[0].title, /^Firefox: /);
+	assert.match(seen[0].message, /^https:\/\/e\.com\//);
+	assert.equal(seen[0].options?.timeout, TUNING.interactive.waitForUserMs);
+	assert.equal(seen[0].options?.signal, controller.signal, "an aborted tool call closes the dialog");
+});
+
+test("verdicts read the page's text, not the URL heading: a URL with 'recaptcha' is no bot check", () => {
+	const href = "https://www.google.com/recaptcha/api2/demo";
+	// The plain text of the reCAPTCHA demo's success page after its furniture frame was dropped.
+	const plain = `# ${href}`;
+	assert.equal(classifyEmpty(plain), "botcheck", "the bug: the heading alone reads as a bot check");
+	assert.equal(classifyEmpty(pageText(plain, href)), "empty");
+	const success = pageText(`# ${href} Verification Success... Hooray!`, href);
+	assert.equal(success, "Verification Success... Hooray!");
+	assert.equal(isChallenge(success, success.length), false);
+});
+
+test("a confirmed interactive page keeps every frame with text, however short; headless keeps its thresholds", () => {
+	const success = { visibleLen: 31, plainLen: 31, markdown: "Verification Success... Hooray!" };
+	assert.equal(isFurniture(success), true, "headless: a 31-character frame is furniture");
+	assert.equal(isFurniture(success, true), false, "interactive: the person said it is the page");
+	// reCAPTCHA's refusal, in its own iframe.
+	const refusal = { visibleLen: 90, plainLen: 90, markdown: "Try again later. Your computer or network may be sending automated queries." };
+	assert.equal(isFurniture(refusal, true), false, "a short frame can be what explains the page");
+	assert.equal(isFurniture({ visibleLen: 0, plainLen: 0, markdown: "" }, true), true, "a frame without text still is");
+	assert.equal(minCharsFor(false), TUNING.empty.minChars);
+	assert.ok(minCharsFor(true) <= success.plainLen);
+});
+
+test("only an interactive render drops --headless, and nothing else on the command line changes", () => {
+	const headless = browserArgs("/tmp/p");
+	assert.ok(headless.includes("--headless"));
+	assert.deepEqual(headless.slice(-2), ["--profile", "/tmp/p"]);
+	assert.deepEqual(browserArgs("/tmp/p", true), headless.filter((arg) => arg !== "--headless"));
+});
+
+/** Points XDG_CACHE_HOME at a temporary directory for one test, so captures land there. */
+function useTempCache(t: { after: (fn: () => void) => void }): void {
+	const dir = mkdtempSync(join(tmpdir(), "render-cache-"));
+	const saved = process.env.XDG_CACHE_HOME;
+	t.after(() => {
+		if (saved === undefined) delete process.env.XDG_CACHE_HOME;
+		else process.env.XDG_CACHE_HOME = saved;
+		rmSync(dir, { recursive: true, force: true });
+	});
+	process.env.XDG_CACHE_HOME = dir;
+}
+
+test("captures are pruned to the newest few per directory, and nothing else there is touched", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "render-prune-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const at = (name: string, seconds: number) => {
+		writeFileSync(join(dir, name), "x");
+		utimesSync(join(dir, name), seconds, seconds);
+	};
+	for (let i = 0; i < 5; i += 1) at(`page-${i}.png`, 1_000 + i);
+	at("page-5.html", 2_000);
+	at("rendered.md", 1);
+	mkdirSync(join(dir, "tor-data-0"));
+	pruneCaptures(dir, 3);
+	assert.deepEqual(readdirSync(dir).sort(), ["page-3.png", "page-4.png", "page-5.html", "rendered.md", "tor-data-0"]);
+	pruneCaptures(join(dir, "absent"), 3); // a missing directory is not an error
+});
+
+test("the tool result is markdown first, then only the captures asked for, each saved and named", (t) => {
+	useTempCache(t);
+	const outcome = { markdown: "# page", frames: 1, settleMs: 1, hitCap: false, responses: 1, blocked: 0, tables: 0, structured: 0 };
+
+	const plain = renderContent("https://example.com/", outcome, "rendered: x");
+	assert.deepEqual(plain, [{ type: "text", text: "# page\n\n<!-- rendered: x -->" }], "no capture asked, none returned");
+
+	const html = `<html>${"x".repeat(TUNING.capture.htmlInlineMaxChars + 10)}</html>`;
+	const png = Buffer.from("not really a png").toString("base64");
+	const full = renderContent("https://example.com/", { ...outcome, html, screenshot: png }, "rendered: x", "tor-render");
+	assert.equal(full.length, 4);
+	const htmlBlock = full[1] as { type: "text"; text: string };
+	assert.match(htmlBlock.text, new RegExp(`the first ${TUNING.capture.htmlInlineMaxChars} shown`));
+	const htmlPath = renderArtifactPath("https://example.com/", "html", "tor-render");
+	assert.ok(htmlBlock.text.includes(htmlPath));
+	assert.equal(readFileSync(htmlPath, "utf8"), html, "the saved copy is whole");
+	assert.deepEqual(full[3], { type: "image", data: png, mimeType: "image/png" });
+	assert.equal(
+		readFileSync(renderArtifactPath("https://example.com/", "png", "tor-render"), "utf8"),
+		"not really a png",
+		"the image is saved decoded",
+	);
+});
+
+test("an empty render still shows its captures and failed requests, as an error; with neither it stays a throw", (t) => {
+	useTempCache(t);
+	const png = Buffer.from("png").toString("base64");
+	const shot = new EmptyRender("Rendered x and got 72 characters: the page served a bot check.", "One more step", { screenshot: png });
+	const result = failureResult("https://example.onion/", shot, "tor-render");
+	assert.ok(result);
+	assert.equal(result.isError, true, "still a failure to the model, not a page");
+	assert.match((result.content[0] as { text: string }).text, /72 characters[\s\S]*Text on the page: One more step/);
+	assert.deepEqual(result.content.at(-1), { type: "image", data: png, mimeType: "image/png" });
+
+	const blank = failureResult("https://example.onion/", new EmptyRender("empty", "", { screenshot: png }), "tor-render");
+	assert.ok(blank);
+	assert.match((blank.content[0] as { text: string }).text, /The page held no text\./, "a spinner page says so, not nothing");
+	const requestsOnly = failureResult(
+		"https://example.onion/",
+		new EmptyRender("empty", "", { failedRequests: [{ url: "https://www.google.com/recaptcha/api.js", reason: "NS_ERROR_NET_TIMEOUT" }] }),
+	);
+	assert.ok(requestsOnly);
+	assert.match((requestsOnly.content[1] as { text: string }).text, /NS_ERROR_NET_TIMEOUT: https:\/\/www\.google\.com/);
+	assert.equal(failureResult("https://example.com/", new EmptyRender("empty", "", {})), undefined, "nothing captured: rethrow");
+	assert.equal(failureResult("https://example.com/", new Error("timed out")), undefined, "other failures: rethrow");
+});
+
+test("failed requests are the browser's errors, 4xx/5xx and unanswered ones, never the tracker block", () => {
+	const log = new RequestLog();
+	log.sent("1", "https://www.google.com/recaptcha/api.js");
+	log.errored("1", "NS_ERROR_NET_TIMEOUT");
+	log.sent("2", "https://ads.doubleclick.net/x");
+	log.block("2");
+	log.errored("2", "NS_ERROR_ABORT");
+	log.sent("3", "https://example.com/api");
+	log.completed("3", 403);
+	log.sent("4", "https://example.com/ok");
+	log.completed("4", 200);
+	log.sent("5", "http://a.example/old");
+	log.completed("5", 503);
+	log.completed("5", 200, "http://a.example/new");
+	log.sent("6", "https://cdn.example/slow.js");
+	log.sent("7", "data:image/png;base64,AAAA");
+	log.errored("7", "x");
+	// Telemetry dropped on navigation: counted, not listed.
+	log.sent("8", "https://www.google.com/gen_204?s=web");
+	log.errored("8", "NS_ERROR_ABORT");
+	log.sent("9", "https://w.hcaptcha.com/logo.png");
+	log.errored("9", "NS_BINDING_ABORTED");
+	assert.deepEqual(log.failures(["6", "2"]), [
+		{ url: "https://www.google.com/recaptcha/api.js", reason: "NS_ERROR_NET_TIMEOUT" },
+		{ url: "https://example.com/api", reason: "HTTP 403" },
+		{ url: "https://cdn.example/slow.js", reason: "no response by the end of the render" },
+	]);
+	assert.equal(log.cancelled, 2);
+});
+
+test("a request without a response says where it stopped: interception, headers, or body", () => {
+	const log = new RequestLog();
+	for (const id of ["held", "released", "refused", "headers", "plain"]) log.sent(id, `https://e.com/${id}`);
+	for (const id of ["held", "released", "refused", "headers"]) log.intercepted(id);
+	log.continued("released");
+	log.continueFailed("refused", "no such request");
+	log.continued("headers");
+	log.started("headers", 200);
+	const reasons = Object.fromEntries(
+		log.failures(["held", "released", "refused", "headers", "plain"]).map((entry) => [entry.url.split("/").pop(), entry.reason]),
+	);
+	assert.match(reasons.held, /still held by the renderer's request interception/);
+	assert.match(reasons.released, /interception released it/);
+	assert.match(reasons.refused, /continuing it failed: no such request/);
+	assert.match(reasons.headers, /response began \(HTTP 200\) but did not finish/);
+	assert.equal(reasons.plain, "no response by the end of the render");
+});
+
+test("the failed-request section is capped, cut per URL, and absent when nothing failed", () => {
+	assert.equal(failedRequestsText([]), "");
+	assert.equal(failedRequestsText(undefined), "");
+	const { maxFailedRequests: max, failedUrlMaxChars: width } = TUNING.capture;
+	const many = Array.from({ length: max + 5 }, (_, i) => ({ url: `https://e.com/${i}/${"x".repeat(width)}`, reason: "HTTP 404" }));
+	const text = failedRequestsText(many);
+	assert.match(text, new RegExp(`\\(${max + 5}, the first ${max} shown`));
+	assert.equal(text.split("\n").length, max + 1);
+	assert.ok(text.split("\n")[1].endsWith("..."));
+	assert.match(failedRequestsText(many.slice(0, 1), 15), /; 15 cancelled by the page or browser, not listed\)/);
+	assert.equal(failedRequestsText([], 15), "", "cancellations alone explain nothing");
+});
+
+test("a CAPTCHA that never says captcha is still a bot check, and a page that is one says so", () => {
+	// The short variant of a .onion search engine's check, as rendered.
+	assert.equal(classifyEmpty("One more step Please complete the security check to access"), "botcheck");
+	const outcome = { markdown: "", frames: 1, settleMs: 60_000, hitCap: true, responses: 1, blocked: 0, tables: 0, structured: 0 };
+	assert.doesNotMatch(describeOutcome(outcome), /bot check/);
+	assert.match(describeOutcome({ ...outcome, challenge: true }), /bot check \(CAPTCHA\), not the content/);
+});
+
+test("both fetch tools take a url, and html, screenshot and interactive as opt-in flags naming their browser", () => {
+	const properties = fetchProperties("Tor Browser");
+	assert.deepEqual(
+		Object.entries(properties).map(([name, { type }]) => `${name}:${type}`),
+		["url:string", "html:boolean", "screenshot:boolean", "interactive:boolean"],
+	);
+	assert.match(properties.interactive.description, /visible Tor Browser window/);
 });
 
 // ---------------------------------------------------------------- websocket framing
