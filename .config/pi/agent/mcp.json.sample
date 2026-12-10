@@ -18,12 +18,15 @@
       "command": "npx",
       "args": [
         "-y",
-        "rea-agents@7.0.0",
+        "rea-agents@7.1.0",
         "mcp"
       ],
       "env": {
+        "GHIDRA_HEADLESS_MAXMEM": "!echo 12G",
         "GHIDRA_INSTALL_DIR": "!echo \"$(brew --prefix ghidra)/libexec\"",
         "REA_APKTOOL_COMMAND": "!echo \"$(brew --prefix)/bin/apktool\"",
+        "REA_GHIDRA_CHECKPOINT_DIR": "!echo \"$HOME/.cache/rea/ghidra-checkpoints\"",
+        "REA_GHIDRA_STARTUP_TIMEOUT_MS": "!echo 1800000",
         "REA_WABT_BIN_DIRECTORY": "!echo \"$(brew --prefix wabt)/bin\"",
         "REA_JADX_MCP_JAR": "!echo \"$HOME/.local/share/rea/jadx-headless-mcp-0.8.0-all.jar\""
       },
