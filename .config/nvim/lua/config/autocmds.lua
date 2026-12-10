@@ -2,7 +2,7 @@
 --
 -- File for autocmds
 --
--- last update: 2026.07.14.
+-- last update: 2026.12.10.
 
 -- Autocmds are automatically loaded on the VeryLazy event
 -- Default autocmds that are always set: https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/config/autocmds.lua
@@ -14,11 +14,10 @@
 -- e.g. vim.api.nvim_del_augroup_by_name("lazyvim_wrap_spell")
 
 -- activate built-in undotree plugin (nvim 0.12+): enables `:Undotree`
-vim.api.nvim_create_autocmd("VimEnter", {
-	callback = function()
-		pcall(vim.cmd, "packadd nvim.undotree")
-	end,
-})
+--
+-- NOTE: not wrapped in a `VimEnter` autocmd: LazyVim loads this file on `VeryLazy`
+-- (after VimEnter) when nvim starts without file arguments, so it would never fire
+pcall(vim.cmd.packadd, "nvim.undotree")
 
 -- FIXME: not working in mosh (https://github.com/mobile-shell/mosh/issues/352)
 vim.api.nvim_create_autocmd({ "VimLeave" }, {
@@ -34,7 +33,9 @@ vim.api.nvim_create_autocmd("TextYankPost", {
 	group = "etc",
 	pattern = "*",
 	callback = function()
-		vim.hl.on_yank({ on_visual = false })
+		-- NOTE: `vim.hl.on_yank` is deprecated in nvim 0.13 (removed in 0.14)
+		local hl_op = vim.hl.hl_op or vim.hl.on_yank
+		hl_op({ on_visual = false })
 	end,
 })
 
@@ -44,40 +45,6 @@ vim.api.nvim_create_autocmd("VimResized", {
 	group = "Random",
 	desc = "Keep windows equally resized",
 	command = "tabdo wincmd =",
-})
--- diagnostics: show only virtual lines, not virtual text on the current line
---
--- * referenced: https://www.reddit.com/r/neovim/comments/1jpbc7s/disable_virtual_text_if_there_is_diagnostic_in/
-local og_virt_text
-local og_virt_line
-vim.api.nvim_create_autocmd({ "CursorMoved", "DiagnosticChanged" }, {
-	group = vim.api.nvim_create_augroup("diagnostic_only_virtlines", {}),
-	callback = function()
-		if og_virt_line == nil then
-			og_virt_line = vim.diagnostic.config().virtual_lines
-		end
-
-		-- ignore if virtual_lines.current_line is disabled
-		if not (og_virt_line and og_virt_line.current_line) then
-			if og_virt_text then
-				vim.diagnostic.config({ virtual_text = og_virt_text })
-				og_virt_text = nil
-			end
-			return
-		end
-
-		if og_virt_text == nil then
-			og_virt_text = vim.diagnostic.config().virtual_text
-		end
-
-		local lnum = vim.api.nvim_win_get_cursor(0)[1] - 1
-
-		if #vim.diagnostic.get(0, { lnum = lnum }) == 0 then
-			vim.diagnostic.config({ virtual_text = og_virt_text })
-		else
-			vim.diagnostic.config({ virtual_text = false })
-		end
-	end,
 })
 vim.api.nvim_create_autocmd("ModeChanged", {
 	group = vim.api.nvim_create_augroup("diagnostic_redraw", {}),

@@ -4,7 +4,7 @@
 --
 -- default: https://www.lazyvim.org/configuration/general#options
 --
--- last update: 2026.03.27.
+-- last update: 2026.12.10.
 
 vim.g.mapleader = "\\"
 vim.g.lazyvim_picker = "fzf" -- FIXME: `snacks` causes weird errors on nvim startup
@@ -48,12 +48,13 @@ opt.wrap = true -- LazyVim default: false
 
 -- diagnostics configuration
 --
--- NOTE: some related autocmds are defined in:
--- ~/.config/nvim/lua/config/autocmds.lua
+-- NOTE: virtual lines on the current line, virtual text on the other lines
+-- (`current_line` is refreshed on CursorHold since nvim 0.13, see 'updatetime')
 vim.diagnostic.config({
 	underline = true,
 	virtual_text = {
 		source = "if_many",
+		current_line = false, -- all lines except the current one
 	},
 	virtual_lines = {
 		source = "if_many",
