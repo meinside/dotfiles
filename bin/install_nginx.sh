@@ -46,7 +46,7 @@
 #   #ExecStartPre=/bin/mkdir -p /var/log/nginx
 #
 # created on : 2017.08.16.
-# last update: 2026.12.03.
+# last update: 2026.12.10.
 
 set -euo pipefail
 
@@ -55,7 +55,7 @@ set -euo pipefail
 # frequently updated values
 
 # nginx/library versions
-readonly NGINX_VERSION="1.31.10" # https://nginx.org/en/download.html
+readonly NGINX_VERSION="1.31.11" # https://nginx.org/en/download.html
 readonly OPENSSL_VERSION="4.1.1" # https://github.com/openssl/openssl/tags
 readonly ZLIB_VERSION="1.4"      # https://github.com/madler/zlib/tags
 readonly PCRE_VERSION="10.49"    # https://github.com/PCRE2Project/pcre2/releases
