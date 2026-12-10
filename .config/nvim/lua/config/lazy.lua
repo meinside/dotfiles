@@ -4,7 +4,7 @@
 --
 -- from: https://github.com/LazyVim/starter/blob/main/lua/config/lazy.lua
 --
--- last update: 2026.04.01.
+-- last update: 2026.12.10.
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not (vim.uv or vim.loop).fs_stat(lazypath) then
@@ -61,7 +61,8 @@ require("lazy").setup({
 				"tarPlugin",
 				"tohtml",
 				"tutor",
-				"zipPlugin",
+				"zip", -- nvim 0.13+ (runtime/plugin/zip.lua)
+				"zipPlugin", -- nvim < 0.13 (runtime/plugin/zipPlugin.vim)
 			},
 		},
 	},

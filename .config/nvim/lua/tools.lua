@@ -2,7 +2,7 @@
 --
 -- File for neovim utility functions
 --
--- last update: 2026.07.09.
+-- last update: 2026.12.10.
 
 --------------------------------
 -- functions for debugging
@@ -71,7 +71,7 @@ end
 local function read_json_key(path, key)
 	local content = read_file(path)
 	if content then
-		local success, decoded = pcall(vim.fn.json_decode, content)
+		local success, decoded = pcall(vim.json.decode, content)
 		if not success then
 			w(string.format("JSON parse failed (file: %s, message: %s)", path, decoded))
 		else

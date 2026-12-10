@@ -4,7 +4,7 @@
 --
 -- https://www.lazyvim.org/keymaps
 --
--- last update: 2026.11.10.
+-- last update: 2026.12.10.
 
 -- copy, paste below, and comment the current line
 vim.keymap.set("n", "ycc", "yygccp", {
@@ -20,12 +20,13 @@ vim.keymap.set("x", "/", "<Esc>/\\%V")
 -- \bb for switching buffers,
 -- \bd for closing a buffer,
 --
-vim.keymap.set("n", "<C-h>", ":tabprevious<CR>", {
+-- NOTE: not <C-h>/<C-l>: nvim 0.13 uses CTRL-L for clearing multicursors
+vim.keymap.set("n", "<A-h>", "<Cmd>tabprevious<CR>", {
 	desc = "Previous tab",
-}) -- <ctrl-h> for previous tab
-vim.keymap.set("n", "<C-l>", ":tabnext<CR>", {
+}) -- <alt-h> for previous tab
+vim.keymap.set("n", "<A-l>", "<Cmd>tabnext<CR>", {
 	desc = "Next tab",
-}) -- <ctrl-l> for next tab
+}) -- <alt-l> for next tab
 
 -- for toggling mouse: `\tM`
 vim.keymap.set("n", "<leader>tM", function()
@@ -111,3 +112,7 @@ end, { desc = "Print HL groups under mouse click" })
 -- NOTE: override/delete unwanted default keymaps here
 vim.keymap.del("n", "<S-h>")
 vim.keymap.del("n", "<S-l>")
+-- (restore built-in <C-h>/<C-l>; <C-l> clears multicursors in nvim 0.13+,
+-- use <C-w>h/<C-w>l for window navigation)
+vim.keymap.del("n", "<C-h>")
+vim.keymap.del("n", "<C-l>")
