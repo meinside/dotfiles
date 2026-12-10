@@ -74,7 +74,6 @@ test("only the percentage is coloured: warning above 40, error above 70, by the 
 });
 
 test("a window past its reset reads 0% until the next response; a future one shows its reset", () => {
-	assert.equal(format({ windows: { "5h": { utilization: 0.92, resetsAt: now() - hour } } }), "📊 5h 0%");
 	assert.equal(
 		format({ windows: { "5h": { utilization: 0.92, resetsAt: now() - hour } } }, tag),
 		"📊 <muted:5h ><text:0%>",

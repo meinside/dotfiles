@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
   "mcpServers": {
     "<<<mcp-with-oauth>>>": {
       "url": "<<<streamable HTTP endpoint, the /mcp one, not /sse>>>",

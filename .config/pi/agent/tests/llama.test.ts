@@ -197,14 +197,21 @@ test("enabledModels reaches the llama.cpp models", async (t) => {
 	if (ids.length === 0) return t.diagnostic("models.ini defines no model presets");
 
 	// Ask pi's own resolver, so this cannot drift from dist/core/model-resolver.js.
-	// Only loaded models reach /model, so the ids come from the presets instead.
+	// The ids come from the presets, so the check needs no running router.
 	const { resolveModelScopeWithDiagnostics } = (await importPi()) as unknown as {
 		resolveModelScopeWithDiagnostics: (
 			patterns: string[],
 			modelRuntime: unknown,
 		) => Promise<{ scopedModels: Array<{ model: { provider: string; id: string } }> }>;
 	};
-	const catalog = ids.map((id) => ({ provider: LLAMA_PROVIDER, id, name: id, reasoning: false }));
+	// Names as pi shows them, `modelOverrides` applied, so a tier name in enabledModels matches.
+	const overrides =
+		(
+			readJson<Record<string, unknown>>("models.json")?.providers as
+				| Record<string, { modelOverrides?: Record<string, { name?: string }> }>
+				| undefined
+		)?.[LLAMA_PROVIDER]?.modelOverrides ?? {};
+	const catalog = ids.map((id) => ({ provider: LLAMA_PROVIDER, id, name: overrides[id]?.name ?? id, reasoning: false }));
 	const { scopedModels } = await resolveModelScopeWithDiagnostics(patterns, {
 		getAvailable: async () => catalog,
 	});
@@ -215,7 +222,7 @@ test("enabledModels reaches the llama.cpp models", async (t) => {
 		missing,
 		[],
 		`enabledModels (${patterns.join(", ")}) matches no pattern for ${missing.join(", ")}: ` +
-			`llama.cpp ids contain "/", and minimatch's "*" does not cross it — use "${LLAMA_PROVIDER}/**"`,
+			`name each preset's tier, or use "${LLAMA_PROVIDER}/**" (llama.cpp ids contain "/", and minimatch's "*" does not cross it)`,
 	);
 	t.diagnostic(`${reached.size} llama.cpp model(s) reachable through enabledModels`);
 });

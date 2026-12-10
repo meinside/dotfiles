@@ -39,10 +39,7 @@ test("models.json.sample placeholders every real ARN", (t) => {
 	const sample = readJson<ModelsConfig>("models.json.sample");
 	const real = readJson<ModelsConfig>("models.json");
 	if (!sample) return t.skip("models.json.sample unreadable");
-
-	for (const entry of modelEntries(sample)) {
-		assert.ok(!entry.id.startsWith("arn:"), `models.json.sample: ${entry.name} id is a literal ARN`);
-	}
+	// A literal ARN id is already caught by the raw `arn:aws` check above.
 	if (!real) return t.diagnostic("models.json absent; placeholder shapes not cross-checked");
 
 	const sampleByKey = new Map(modelEntries(sample).map((entry) => [`${entry.provider}\u0000${entry.name}`, entry]));

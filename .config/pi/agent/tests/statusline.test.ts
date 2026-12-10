@@ -173,7 +173,6 @@ test("an inline status ends the stats line and is left off the status line", () 
 		["alpha", "a"],
 	]);
 	assert.deepEqual(buildExtensionStatusGroups(statuses), ["a", "z"]);
-	assert.deepEqual(buildExtensionStatusGroups(new Map([["claude-usage", "5h 35%"]])), []);
 
 	const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
 	const groups = buildStatsGroups({

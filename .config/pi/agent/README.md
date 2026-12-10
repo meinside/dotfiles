@@ -86,7 +86,7 @@ pi ships no built-in sub-agents, so tiered model usage comes from the upstream
 - **Upstream repo:** <https://github.com/earendil-works/pi>
 - **Upstream path:** `packages/coding-agent/examples/extensions/subagent/`
 - **Local copy of upstream:** resolved by `tests/lib.ts`'s `piPackageDir()` — `brew --prefix pi-coding-agent`, else the real path of the `pi` binary on `PATH` (npm installs), else that binary's managed-install release (`pi.dev/install.sh`)
-- **Vendored from:** pi 1.8.0
+- **Vendored from:** pi 1.9.0
 
 Each delegation spawns a separate `pi` process with its own context window. Agents
 come from `agents/*.md`.
@@ -394,8 +394,7 @@ result and the `html`, `screenshot` and `interactive` options are the same as
 - **Registered only when** `Tor Browser.app` and the `tor` inside it exist (in
   `/Applications` or `~/Applications`).
 - **No tracker block over Tor**: request interception is off, because it stalled
-  reCAPTCHA's scripts (the measurement is beside `intercept: false`). There is no config
-  file.
+  reCAPTCHA's scripts (the measurement is beside `intercept: false`).
 - **tor runs once per pi session**, started by the first call and stopped at
   `session_shutdown`. It reads the app's `torrc-defaults` but no torrc, so bridges are off.
   Tunables, and why each design choice was made, are in `TOR_TUNING` and the header of
@@ -486,8 +485,9 @@ From pi's resolver (`dist/core/model-resolver.js`); `check.sh` enforces the firs
 - **A bare, non-glob pattern resolves to exactly one model — even in `enabledModels`.**
   Use a real glob (`"ollama/*"`, matched on `provider/id`) to cover several models.
 - **`*` does not cross a `/`.** `llama.cpp/*` matches **nothing**, because those ids are
-  `llama.cpp/<hf-user>/<repo>:<quant>`; it needs `llama.cpp/**`. `llama.test.ts` asserts
-  this through pi's own resolver.
+  `llama.cpp/<hf-user>/<repo>:<quant>`; a glob over them needs `llama.cpp/**`, though
+  `enabledModels` names the tiers instead ([why](#llamacpp-provider)). `llama.test.ts`
+  checks the result through pi's own resolver.
 
 A wrong token behaves differently depending on where it is used:
 
@@ -609,8 +609,9 @@ hand-written OpenAI-compatible provider with no tier. The key goes in `auth.json
 ## llama.cpp provider
 
 Not a hand-written provider: pi ships a hidden built-in extension registering the
-`llama.cpp` provider and `/llama`, discovering models from a running router server. Only
-*loaded* (or idle-`sleeping`) models reach `/model`.
+`llama.cpp` provider and `/llama`, discovering models from a running router server.
+Loaded and idle-`sleeping` models reach `/model`, and unloaded ones too while the router
+autoloads (its default; `models_autoload` in `GET /props`).
 
 | File | Why there |
 |------|-----------|
@@ -628,7 +629,15 @@ What lives on pi's side instead:
   500. Derive the map from the model's own template rather than copying this one.
 - **`contextWindow` in `models.json` must match `c` in `models.ini`**, or pi computes its
   compaction threshold against a window the server does not have.
-- **`enabledModels` needs `llama.cpp/**`**, per the [glob rule](#rules-the-tokens-must-obey).
+- **`enabledModels` names the tiers** (`tier:local-coder`, `tier:local-strong`), not
+  `llama.cpp/**`: the glob also takes in whatever the router finds in the Hugging Face
+  cache, embedding models included, which then show up in `/model` and `Ctrl+P`. A new
+  preset needs its tier added here too; `llama.test.ts` fails until it is. Where every
+  download should be selectable, `llama.cpp/**` works, per the
+  [glob rule](#rules-the-tokens-must-obey).
+- **`pi update --models` does not refresh this catalog**: it loads no extensions, and the
+  llama.cpp provider is one. Open `/llama` in a session with the router running instead;
+  a preset missing from `/model` usually means the cached catalog predates it.
 - **The port is pinned to 9931**, keeping 8080 free. pi prefers the URL stored by
   `/login` over `$LLAMA_BASE_URL`, so changing it means re-running `/login llama.cpp`.
 - **The API key belongs in `$LLAMA_API_KEY`** (`~/.custom_env`, untracked), read by both

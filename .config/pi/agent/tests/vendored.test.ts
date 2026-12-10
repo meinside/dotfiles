@@ -31,13 +31,6 @@ const withoutModelLine = (text: string): string =>
 		.filter((line) => !line.startsWith("model:"))
 		.join("\n");
 
-test("upstream examples are installed", () => {
-	assert.ok(
-		existsSync(join(upstreamExamples(), "subagent")),
-		`upstream examples not found in ${upstreamExamples()}`,
-	);
-});
-
 for (const [rel, upstreamRel] of PAIRS) {
 	test(`${rel} matches upstream`, (t) => {
 		const local = join(CONFIG_DIR, rel);

@@ -765,7 +765,6 @@ test("with a browser present, the tool, the command and a MagPi render handler a
 	assert.equal(registrations.length, 1, "emitted at load; session_start repeats it idempotently");
 	const handler = registrations[0]?.payload as { name: string; match: (url: URL) => boolean; fetch: unknown };
 	assert.equal(handler.name, "render");
-	assert.equal(typeof handler.match, "function");
 	assert.equal(typeof handler.fetch, "function");
 	assert.equal(handler.match(new URL("https://example.com/nothing-special")), false, "only listed hosts render");
 	// Detection and re-registration both need their hooks.
