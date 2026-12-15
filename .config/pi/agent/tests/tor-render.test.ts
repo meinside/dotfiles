@@ -1,7 +1,7 @@
 /**
  * `extensions/tor-render.ts`: what can be tested without starting tor or a browser.
  * Discovery and the registration gate, tor's command line, reading its log, and the
- * browser's profile and environment. The page itself is read by `magpi-render.ts`,
+ * browser's profile and environment, and the navigation retry. The page itself is read by `magpi-render.ts`,
  * tested in `magpi-render.test.ts`.
  *
  * No tor is started and no network is touched: the agent's bash sandbox blocks tor's
@@ -21,6 +21,7 @@ const {
 	parseTorLine,
 	torBrowserLaunch,
 	torDataDir,
+	retryNavigation,
 } = torModule as typeof import("../extensions/tor-render.ts");
 
 /** Type stripping leaves the CJS default nested one level deeper (as in guard.test.ts). */
@@ -153,4 +154,38 @@ test("tor's data directories persist in XDG cache, one per concurrent session", 
 	assert.equal(torDataDir(1), "/xdg/cache/pi/tor-render/tor-data-1");
 	delete process.env.XDG_CACHE_HOME;
 	assert.equal(torDataDir(0), join(homedir(), ".cache/pi/tor-render/tor-data-0"));
+});
+
+test("a navigation timeout is retried once, anything else is not", async () => {
+	const timeout = () => new Error("browsingContext.navigate timed out after 15000ms");
+	const runner = (failures: Error[]) => {
+		let calls = 0;
+		return {
+			attempt: async () => {
+				const failure = failures[calls];
+				calls += 1;
+				if (failure) throw failure;
+				return "page";
+			},
+			calls: () => calls,
+		};
+	};
+
+	const once = runner([timeout()]);
+	const notes: string[] = [];
+	assert.equal(await retryNavigation(once.attempt, undefined, (text) => notes.push(text)), "page");
+	assert.equal(once.calls(), 2);
+	assert.equal(notes.length, 1, "the retry is announced");
+
+	const twice = runner([timeout(), timeout()]);
+	await assert.rejects(retryNavigation(twice.attempt), /navigate timed out/);
+	assert.equal(twice.calls(), 2, "one retry, not more");
+
+	const other = runner([new Error("script.evaluate timed out after 30000ms")]);
+	await assert.rejects(retryNavigation(other.attempt), /script\.evaluate/);
+	assert.equal(other.calls(), 1);
+
+	const aborted = runner([timeout()]);
+	await assert.rejects(retryNavigation(aborted.attempt, AbortSignal.abort()), /navigate timed out/);
+	assert.equal(aborted.calls(), 1, "a cancelled call is not retried");
 });

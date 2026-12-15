@@ -86,7 +86,7 @@ pi ships no built-in sub-agents, so tiered model usage comes from the upstream
 - **Upstream repo:** <https://github.com/earendil-works/pi>
 - **Upstream path:** `packages/coding-agent/examples/extensions/subagent/`
 - **Local copy of upstream:** resolved by `tests/lib.ts`'s `piPackageDir()` — `brew --prefix pi-coding-agent`, else the real path of the `pi` binary on `PATH` (npm installs), else that binary's managed-install release (`pi.dev/install.sh`)
-- **Vendored from:** pi 1.9.0
+- **Vendored from:** pi 1.10.0
 
 Each delegation spawns a separate `pi` process with its own context window. Agents
 come from `agents/*.md`.
@@ -621,12 +621,14 @@ autoloads (its default; `models_autoload` in `GET /props`).
 **Both ini files carry their reasoning as comments next to each value**; read them there.
 What lives on pi's side instead:
 
-- **`modelOverrides`, not `models`.** The built-in provider hardcodes `reasoning: false`,
-  so a thinking model needs an override in `models.json`. The key must be the router's
-  model id exactly; pi ignores unknown ids without a word.
-- **`thinkingLevelMap` is mandatory for a Qwen3.8-style template**, which accepts only
-  `low`/`medium`/`xhigh` and calls `raise_exception` otherwise — pi's `high` returns HTTP
-  500. Derive the map from the model's own template rather than copying this one.
+- **`modelOverrides`, not `models`.** pi reads thinking support from a model's chat
+  template, but only once the model has run: until then an unloaded preset is cataloged
+  with `reasoning: false`. The override makes thinking available from the first request.
+  The key must be the router's model id exactly; pi ignores unknown ids without a word.
+- **The override's `thinkingLevelMap` wins over pi's, level by level.** A Qwen3.8-style
+  template accepts only `low`/`medium`/`xhigh` and calls `raise_exception` otherwise
+  (HTTP 500), so every level the map offers must land on one of them. Derive the map from
+  the model's own template rather than copying this one.
 - **`contextWindow` in `models.json` must match `c` in `models.ini`**, or pi computes its
   compaction threshold against a window the server does not have.
 - **`enabledModels` names the tiers** (`tier:local-coder`, `tier:local-strong`), not

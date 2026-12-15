@@ -66,7 +66,37 @@ export const TOR_TUNING = {
 	 * renderer's own 25 s cap was set on direct connections.
 	 */
 	maxWaitMs: 60_000,
+	/**
+	 * Extra tries when the browser's navigation times out (the renderer gives it 15 s). Seen
+	 * on the first page after tor bootstrapped, while circuits were still being built; the
+	 * same URL loaded on the next call. Not measured beyond that. Each try is a new browser.
+	 */
+	navigateRetries: 1,
 } as const;
+
+export const isNavigateTimeout = (error: unknown): boolean =>
+	error instanceof Error && /browsingContext\.navigate timed out/.test(error.message);
+
+/**
+ * Runs `attempt`, again after a navigation timeout, up to `TOR_TUNING.navigateRetries`
+ * times. Any other error, or an aborted call, is thrown at once. The navigation comes
+ * before an interactive window waits for the user, so a retry never asks twice.
+ */
+export async function retryNavigation<T>(
+	attempt: () => Promise<T>,
+	signal?: AbortSignal,
+	onUpdate?: (text: string) => void,
+	retries: number = TOR_TUNING.navigateRetries,
+): Promise<T> {
+	for (let tries = 0; ; tries += 1) {
+		try {
+			return await attempt();
+		} catch (error) {
+			if (tries >= retries || signal?.aborted || !isNavigateTimeout(error)) throw error;
+			onUpdate?.("tor: the page did not start loading in time, trying once more");
+		}
+	}
+}
 
 /** The Tor Browser this machine has, with its tor, or nothing. `exists` is injected for the tests. */
 export function findTorBrowser(
@@ -296,7 +326,7 @@ export default async function (pi: ExtensionAPI) {
 			const launch = torBrowserLaunch(port);
 			let outcome: RenderOutcome;
 			try {
-				outcome = await render(url, found.browser, config, signal, update, {
+				outcome = await retryNavigation(() => render(url, found.browser, config, signal, update, {
 					prefs: launch.prefs,
 					env: launch.env,
 					capture: { html: params.html === true, screenshot: params.screenshot === true },
@@ -308,7 +338,7 @@ export default async function (pi: ExtensionAPI) {
 					// under Tor Browser is not known.
 					intercept: false,
 					interactive,
-				});
+				}), signal, update);
 			} catch (error) {
 				const failed = failureResult(url, error, "tor-render");
 				if (failed) return failed as never;

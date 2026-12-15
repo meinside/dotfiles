@@ -71,7 +71,6 @@
           "contextWindow": 65536,
           "maxTokens": 4096,
           "thinkingLevelMap": {
-            "off": "low",
             "minimal": "low",
             "low": "low",
             "medium": "medium",
