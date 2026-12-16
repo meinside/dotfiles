@@ -69,11 +69,12 @@
     },
     "llama.cpp": {
       "modelOverrides": {
-        "orcarouter/Qwen4-35B-A3B-abliterated-GGUF:33G": {
-          "name": "tier:local-strong (qwen4-35b-a3b-abliterated)",
+        "unsloth/Qwen4-35B-A3B-GGUF:IQ4_NL": {
+          "name": "tier:local-strong (qwen4-35b-a3b)",
           "reasoning": true,
           "input": [
-            "text"
+            "text",
+            "image"
           ],
           "contextWindow": 65536,
           "maxTokens": 8192,
