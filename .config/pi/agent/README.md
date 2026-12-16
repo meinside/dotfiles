@@ -625,8 +625,8 @@ What lives on pi's side instead:
   template, but only once the model has run: until then an unloaded preset is cataloged
   with `reasoning: false`. The override makes thinking available from the first request.
   The key must be the router's model id exactly; pi ignores unknown ids without a word.
-- **The override's `thinkingLevelMap` wins over pi's, level by level.** A Qwen3.8-style
-  template accepts only `low`/`medium`/`xhigh` and calls `raise_exception` otherwise
+- **The override's `thinkingLevelMap` wins over pi's, level by level.** Qwen4's template
+  accepts only `low`/`high`/`xhigh` (and `off`) and calls `raise_exception` otherwise
   (HTTP 500), so every level the map offers must land on one of them. Derive the map from
   the model's own template rather than copying this one.
 - **`contextWindow` in `models.json` must match `c` in `models.ini`**, or pi computes its

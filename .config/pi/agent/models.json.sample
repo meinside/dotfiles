@@ -44,10 +44,17 @@
           "id": "k-exaone_v2.5",
           "name": "K-EXAONE 2.5",
           "reasoning": true,
-          "input": ["text"],
+          "input": [
+            "text"
+          ],
           "contextWindow": 491520,
           "maxTokens": 32768,
-          "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
           "thinkingLevelMap": {
             "off": null,
             "minimal": "low",
@@ -62,19 +69,19 @@
     },
     "llama.cpp": {
       "modelOverrides": {
-        "orcarouter/Qwen3.8-27B-Uncensored-GGUF:Q4_K_M": {
-          "name": "tier:local-strong (qwen3.8-27b-uncensored)",
+        "orcarouter/Qwen4-35B-A3B-abliterated-GGUF:33G": {
+          "name": "tier:local-strong (qwen4-35b-a3b-abliterated)",
           "reasoning": true,
           "input": [
             "text"
           ],
           "contextWindow": 65536,
-          "maxTokens": 4096,
+          "maxTokens": 8192,
           "thinkingLevelMap": {
             "minimal": "low",
             "low": "low",
-            "medium": "medium",
-            "high": "xhigh",
+            "medium": "high",
+            "high": "high",
             "xhigh": "xhigh",
             "max": "xhigh"
           },
@@ -90,7 +97,7 @@
             }
           },
           "samplingParams": {
-            "temperature": 0.6,
+            "temperature": 1,
             "top_p": 0.95,
             "top_k": 20,
             "min_p": 0
