@@ -7,10 +7,6 @@
  *   model • thinking • [1.3%/1.0M] (auto) 💰 0.158 • 🔢 ↑14 ↓2.5k 💾 R43k W12k 99.3% • ⏱ 1m02s/12m30s • <inline statuses>
  *   <status texts published by other extensions via ctx.ui.setStatus(), `•`-separated>
  *
- * Statuses whose key is in CONFIG.inlineStatusKeys go at the end of the second line
- * instead of the third (claude-usage.ts's plan usage). STATUS_REWRITES shortens a few
- * of the third line's texts.
- *
  * A line wider than the terminal wraps between its groups (the space- or `•`-separated
  * parts above) rather than being cut, so a narrow terminal gets a taller footer with
  * everything on it. Only a group wider than the terminal on its own is broken inside.
@@ -209,8 +205,8 @@ function countLines(content: string): number {
  * and the added/removed line counts.
  *
  * Usage accounting matches pi's built-in footer exactly: assistant responses,
- * usage reported by tools, plus compaction/branch-summary generation, across the
- * whole session tree. That includes branches abandoned by a rewind or `/fork`,
+ * usage reported by tools, compaction/branch-summary generation and usage entries
+ * extensions record (`appendUsage`), across the whole session tree. That includes branches abandoned by a rewind or `/fork`,
  * since the tokens were really spent - and, for the line counts, it means edits
  * made on a since-abandoned branch keep counting too.
  *
@@ -260,7 +256,7 @@ export class SessionScanner {
 		for (; this.index < entries.length; this.index++) {
 			const entry = entries[this.index];
 
-			if (entry.type === "compaction" || entry.type === "branch_summary") {
+			if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "usage") {
 				this.addUsage(entry.usage);
 				continue;
 			}

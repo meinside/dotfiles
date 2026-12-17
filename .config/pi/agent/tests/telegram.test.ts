@@ -1,11 +1,9 @@
 /**
  * extensions/lib/telegram.ts is how guard.ts, ask-user-telegram.ts and prompt-notify.ts reach
- * pi-telegram, which is optional. Every way of it not being there has to come back
- * as "no Telegram", or a missing package would break confirmations and ask_user
- * instead of leaving them to the terminal. Fake packages in a temp dir stand in for
- * the cases this machine does not have; the last case reads the installed package,
- * so an update that moves or renames the API fails here rather than silently turning
- * the Telegram path off.
+ * pi-telegram, which is optional. Fake packages in a temp dir stand in for the cases
+ * this machine does not have; the last case reads the installed package, so an update
+ * that moves or renames the API fails here rather than silently turning the Telegram
+ * path off.
  */
 
 import assert from "node:assert/strict";

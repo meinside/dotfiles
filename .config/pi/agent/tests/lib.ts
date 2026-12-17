@@ -3,7 +3,7 @@
  *
  * `check.sh` is the entry point, but every file here also runs on its own
  * (`node --test tests/samples.test.ts`), so nothing depends on variables the
- * script exports beyond an optional cache of the resolved package directory.
+ * script exports beyond optional ones (`PI_CHECK_PREFIX`, `PI_CHECK_VERBOSE`).
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -43,8 +43,8 @@ function viaManagedLauncher(realBinary: string): string | undefined {
 
 /**
  * Locates the installed `@earendil-works/pi-coding-agent` package directory
- * regardless of install method. Tries `brew --prefix` first, since it is a
- * version-independent symlink and the common case on macOS; falls back to
+ * regardless of install method. Tries `brew --prefix` first (a version-independent
+ * path when present); falls back to
  * resolving the real path of the `pi` binary on `PATH` and finding the
  * `node_modules/@earendil-works/pi-coding-agent` marker within it, which
  * covers a plain `npm install -g` on Linux (or anywhere without Homebrew).
@@ -89,9 +89,18 @@ export const upstreamExamples = (): string => join(piPackageDir(), "examples/ext
 /** pi's own build, imported to reuse its model resolver rather than copy it. */
 export const piDist = (): string => join(piPackageDir(), "dist");
 
+/** pi-ai beside or inside the installed pi, for checks that read its catalog and types;
+ *  undefined when neither layout holds. */
+export function piAiDir(): string | undefined {
+	const pkg = piPackageDir();
+	return [join(pkg, "node_modules/@earendil-works/pi-ai"), join(dirname(dirname(pkg)), "@earendil-works/pi-ai")].find(
+		(dir) => existsSync(join(dir, "package.json")),
+	);
+}
+
 /** Absolute path to `name` on `PATH`, or `undefined` if it isn't there. Shared
  * by every check that needs to know a binary is installed before probing it
- * further (lsp.test.ts, sandbox-deps.test.ts, extensions-deps.test.ts). */
+ * further (lsp.test.ts, deps.test.ts). */
 export function resolveCommand(name: string): string | undefined {
 	const found = spawnSync("sh", ["-c", 'command -v "$1"', "_", name], { encoding: "utf8" }).stdout.trim();
 	return found || undefined;
@@ -129,7 +138,7 @@ export interface ModelsConfig {
 	>;
 }
 
-/** The one pi export these checks borrow, rather than reimplementing it. */
+/** The pi export most checks borrow, rather than reimplementing it. */
 export interface PiModule {
 	resolveCliModel: (options: {
 		cliModel: string;

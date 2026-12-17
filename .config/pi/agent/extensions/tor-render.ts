@@ -62,8 +62,8 @@ export const TOR_TUNING = {
 		logLines: 15,
 	},
 	/**
-	 * Every page is slower over Tor: each request crosses three relays. Not measured; the
-	 * renderer's own 25 s cap was set on direct connections.
+	 * Every page is slower over Tor: each request crosses three relays. The renderer's
+	 * own `TUNING.settle.maxWaitMs` was set on direct connections.
 	 */
 	maxWaitMs: 60_000,
 	/**
@@ -227,7 +227,6 @@ class TorDaemon {
 		mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 		const child = spawn(this.binary, torArgs(dataDir, this.geoip, process.pid), {
 			cwd: dirname(this.binary),
-			// tor loads libevent from beside itself; the app's layout already guarantees it.
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		this.child = child;
@@ -308,7 +307,7 @@ export default async function (pi: ExtensionAPI) {
 			"Fetch a URL through the installed Tor Browser over the Tor network, headless; .onion addresses work. " +
 			"Reads the page like magpi_fetch_rendered: waits for it to settle, reads every frame, returns markdown; " +
 			"`html` adds the rendered HTML and `screenshot` a PNG of the top of the page. The first call in a session " +
-			"starts tor (up to a minute); each page then takes 10-60 seconds. Automation is detectable, so this hides " +
+			"starts tor (up to two minutes); each page then takes 10-60 seconds. Automation is detectable, so this hides " +
 			"the origin of the request, not that it is automated. `interactive` opens a visible window for the user to get " +
 			"past a CAPTCHA, and needs the user at this machine.",
 		promptSnippet: "Read a page through Tor Browser over the Tor network, .onion included",
@@ -330,12 +329,9 @@ export default async function (pi: ExtensionAPI) {
 					prefs: launch.prefs,
 					env: launch.env,
 					capture: { html: params.html === true, screenshot: params.screenshot === true },
-					// No request interception, and so no tracker block, over Tor. Measured on a .onion
-					// CAPTCHA page loading Google reCAPTCHA, 3 runs per combination: with interception
-					// on, a reCAPTCHA script got no response in 6 of 6 runs although the renderer's
-					// continue was acknowledged; off, the widget loaded in 6 of 6. Reading the app's
-					// torrc-defaults or not made no difference. Why interception stalls these requests
-					// under Tor Browser is not known.
+					// No request interception, and so no tracker block, over Tor: under Tor Browser it
+					// stalls reCAPTCHA's scripts even though the renderer's continue is acknowledged,
+					// cause unknown.
 					intercept: false,
 					interactive,
 				}), signal, update);

@@ -1,7 +1,7 @@
 /**
  * `cost` is USD per 1M tokens on the us-east-1 on-demand basis (see README,
  * "Pricing"). An application inference profile ARN hides which model it resolves
- * to, so the tier's parenthesised slug is matched against pi's own catalog
+ * to, so the name's parenthesised slug is matched against pi's own catalog
  * instead. Prices drive nothing but the footer's readout, so a difference is
  * reported and never fails: the AWS pricing page, not the catalog, is the source.
  */

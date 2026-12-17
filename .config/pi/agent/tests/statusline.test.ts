@@ -1,10 +1,7 @@
 /**
- * extensions/statusline.ts is the one extension here with real logic of its own:
- * it re-derives, from the raw session log, what pi's built-in footer computes
- * internally (token totals, cost, cache hit rate) plus counters pi does not have
- * (added/removed lines, api/wall durations). None of that is covered by pi's own
- * tests, and a wrong number in a footer is the kind of thing one reads for weeks
- * without noticing, so the accounting and the formatters are pinned here.
+ * extensions/statusline.ts re-derives pi's footer numbers from the session log and adds
+ * counters of its own; pi's tests do not cover them, so the accounting and formatters
+ * are pinned here.
  *
  * Unlike guard.ts, this extension has *runtime* imports of pi's packages
  * (`getAgentDir`, `truncateToWidth`), which do not resolve from this config
@@ -256,19 +253,21 @@ const toolResult = (over: Record<string, unknown>) => ({
 const writeCall = (id: string, content: string) =>
 	assistant({ content: [{ type: "toolCall", id, name: "write", arguments: { path: "f.txt", content } }] });
 
-test("totals cover assistant, tool and compaction usage", () => {
+test("totals cover assistant, tool, compaction and extension-recorded usage", () => {
 	const scanner = new SessionScanner();
 	scanner.scan([
 		assistant({ usage: usage({ input: 10, output: 5, cacheRead: 90, cacheWrite: 0, cost: 0.1 }) }),
 		toolResult({ toolName: "task", toolCallId: "t1", usage: usage({ input: 3, output: 1, cost: 0.02 }) }),
 		{ type: "compaction", usage: usage({ input: 7, output: 2, cost: 0.03 }) },
+		// pi.appendUsage(): spend outside the LLM context, which pi's own footer counts.
+		{ type: "usage", kind: "x", provider: "p", model: "m", usage: usage({ input: 4, output: 1, cost: 0.05 }) },
 		{ type: "user_message_placeholder" },
 	]);
 
-	assert.equal(scanner.totals.input, 20);
-	assert.equal(scanner.totals.output, 8);
+	assert.equal(scanner.totals.input, 24);
+	assert.equal(scanner.totals.output, 9);
 	assert.equal(scanner.totals.cacheRead, 90);
-	assert.equal(scanner.totals.cost.toFixed(2), "0.15");
+	assert.equal(scanner.totals.cost.toFixed(2), "0.20");
 });
 
 test("cache hit rate reflects the latest assistant response only", () => {

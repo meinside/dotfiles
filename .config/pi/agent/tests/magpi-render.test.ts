@@ -1,14 +1,7 @@
 /**
- * `extensions/magpi-render.ts`: the decisions that can be tested without a browser.
- * The settle rule, the extractor choice, empty-render diagnosis, browser discovery and
- * the registration gate, the WebSocket framing, the fallback detection and its learned
- * hosts, and the escalation inside `magpi_fetch` (page signals, the rule, and the webpage
- * handler against a fake MagPi, plus one check that the real MagPi still has the pieces
- * it is built on).
- *
- * No browser is launched and no network is touched. What runs inside the page (the
- * composed-tree walk, scrolling, the tracker block) was measured by hand; the
- * measurements sit beside the values in `TUNING`.
+ * Tests for `extensions/magpi-render.ts` that need no browser and no network. What runs
+ * inside the page (the composed-tree walk, scrolling, the tracker block) was checked by
+ * hand; the TUNING invariants below pin the values that came out of it.
  */
 
 import assert from "node:assert/strict";
@@ -128,7 +121,8 @@ test("registrable domain folds subdomains and known two-part suffixes", () => {
 test("only a response that could carry content resets the idle timer", () => {
 	const opts = { sameSiteOnly: false, pageDomain: "example.com" };
 	// A GA beacon: 204 with an empty body. Counting these, the network is never quiet.
-	assert.equal(isContentBearing({ status: 204, bodySize: 0, mimeType: "text/plain" }, opts), true);
+	assert.equal(isContentBearing({ status: 204, bodySize: 0, mimeType: "text/plain" }, opts), false);
+	assert.equal(isContentBearing({ status: 200, bodySize: 0, mimeType: "text/plain" }, opts), true, "a 200's size may be unknown");
 	assert.equal(isContentBearing({ status: 302, bodySize: 0, mimeType: "" }, opts), false);
 	assert.equal(isContentBearing({ status: 200, bodySize: 0, mimeType: "image/png" }, opts), false);
 	assert.equal(isContentBearing({ status: 200, bodySize: 3286, mimeType: "application/json" }, opts), true);
@@ -289,14 +283,14 @@ test("an empty render is diagnosed rather than returned", () => {
 	assert.equal(classifyEmpty("Access denied. Please log in."), "botcheck");
 });
 
-// ---------------------------------------------------------------- browser discovery
-
 test("an empty render names the document's HTTP status when there was one", () => {
 	// An empty 404 and an empty 403 look the same on screen and call for different next steps.
 	assert.equal(emptyDetail("empty", false, 25_000, 404), "the rendered page held no text (HTTP 404)");
 	assert.equal(emptyDetail("botcheck", false, 25_000, 403), "the page served a bot check (HTTP 403)");
 	assert.equal(emptyDetail("empty", true, 25_000), "nothing settled within 25000ms");
 });
+
+// ---------------------------------------------------------------- browser discovery
 
 test("a browser that quits during startup is launched once more, and nothing else is retried", async () => {
 	let calls = 0;
@@ -773,8 +767,6 @@ test("with a browser present, the tool, the command and a MagPi render handler a
 });
 
 test("without a browser, nothing is registered at all", async () => {
-	// This directory travels between machines through dotfiles. A tool that can only
-	// fail when called still costs prompt tokens in every session, so it must not exist.
 	const { tools, commands, events, emitted } = await activateWith(undefined);
 	assert.deepEqual(tools, []);
 	assert.deepEqual(commands, []);
@@ -838,7 +830,6 @@ test("prose is told apart from labels, links, styling and identifiers", () => {
 	assert.equal(isProse("2026년 추석 연휴에 따른 배송영향 및 운영안내"), true, "CJK carries more per character");
 	assert.equal(isProse("Add to cart"), false, "a label");
 	assert.equal(isProse("https://example.com/some/long/path/that/goes/on"), false);
-	// Each of these came out of real flight data next to the copy.
 	assert.equal(isProse("body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid}"), false);
 	assert.equal(isProse("'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Liberation Mono, monospace"), false);
 	assert.equal(isProse("VEU71W_className LH0ceq_className VEU71W_variable LH0ceq_variable"), false);

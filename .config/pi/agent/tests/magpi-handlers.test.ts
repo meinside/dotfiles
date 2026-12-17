@@ -1,19 +1,10 @@
 /**
- * extensions/magpi-handlers.ts holds every local MagPi handler, each of which
- * exists because a site MagPi's built-ins reach returns junk. The behaviour worth
- * pinning is the same for all of them: never hand back an empty or blocked
- * document as a success — MagPi caches whatever a handler returns, for `ttlHours`,
- * and a silent empty thread reads to the model as "this thread says nothing".
- *
- * Also covered: the id/ref parsing every handler starts with, the shapes they read
- * (reddit's `[post, comments]` pair, Arctic Shift's `{data}` envelopes, Discourse's
- * `post_stream`, naver's editor containers) and the small HTML converter they share.
+ * Pins that no handler in extensions/magpi-handlers.ts returns an empty or blocked
+ * document as success; why is in that file's header.
  *
  * No network: `globalThis.fetch` is replaced per test with a table of canned
  * responses, so a case that hits an unexpected URL fails loudly instead of
- * silently going online. `hostResolver` is stubbed for the same reason: the redirect
- * guard resolves each hop's hostname, and a real DNS lookup would slip past a stubbed
- * `fetch`.
+ * silently going online.
  */
 
 import assert from "node:assert/strict";
@@ -276,9 +267,8 @@ test("a 403 from reddit falls back to the archive instead of failing", async () 
 });
 
 test("a login redirect served as 200 is not accepted as a thread", async () => {
-	// What reddit actually does from this network: the JSON path answers with
-	// something that is not a [post, comments] pair. The built-in handler turned
-	// that page into a 20-byte "Skip to main content" success; this must not.
+	// A 200 that is not a [post, comments] pair (e.g. a login page) falls through to the
+	// archive; it never becomes a document.
 	const stub = stubFetch({
 		"reddit.com/comments": { kind: "Listing", data: { children: [] } },
 		"/api/posts/ids": { data: [{ title: "Archived title", subreddit: "s", selftext: "archived body" }] },
@@ -466,7 +456,7 @@ test("the handlers go through the guard, so a redirected page cannot reach local
 test("entities are decoded, named and numeric", () => {
 	const decoded = decodeEntities("a &amp; b &lt;c&gt; &quot;d&quot; &#39;e&#39; &#x2764; &nbsp;f");
 	assert.equal(decoded, `a & b <c> "d" 'e' ❤  f`);
-	// &middot; turned up unconverted in a live naver title, hence the wider table.
+	// Named entities beyond the XML five occur in real titles.
 	assert.equal(decodeEntities("제조&middot;유통&middot;판매"), "제조·유통·판매");
 	// An unknown entity is left alone rather than silently eaten.
 	assert.equal(decodeEntities("&frobnicate; &amp;"), "&frobnicate; &");
@@ -510,9 +500,7 @@ test("discourse claims a topic on shape plus corroboration, not shape alone", ()
 		assert.ok(discourseHandler.match(new URL(href)), `${href} should match`);
 	}
 	for (const href of [
-		// Measured collision: V2EX is a busy forum, is not Discourse, and its topic urls
-		// are exactly the slug-less shape. Claiming them makes a readable page unreadable,
-		// since a handler cannot delegate back to MagPi.
+		// Slug-less /t/<id> on a host that does not name Discourse: see looksLikeDiscourseTopic().
 		"https://www.v2ex.com/t/1012345",
 		"https://www.v2ex.com/t/1012345#reply5",
 		"https://example.com/t/12345",
@@ -572,9 +560,8 @@ test("discourse topic id survives every url shape", () => {
 	});
 });
 
-test("discourse reads the whole stream, which is the point of the handler", async () => {
-	// The measured failure: the server-rendered HTML MagPi reads carries 18 of 169
-	// posts. print=true is what returns the rest, so the request must ask for it.
+test("discourse asks for the full stream, which is the point of the handler", async () => {
+	// print=true is what returns posts past the first window, so the request must ask for it.
 	const stub = stubFetch({
 		"/t/106998.json": {
 			title: "PEP 832",
@@ -661,9 +648,7 @@ test("naver post body is found for both editor generations", () => {
 });
 
 test("the whole post survives nested components, not just the first one", () => {
-	// The bug this pins was found live: SmartEditor wraps every component in its own
-	// div, so a non-greedy `...</div>\s*</div>` regex returned 1.1 KB of a post that
-	// runs for pages. Silently losing the tail is the failure mode this file is for.
+	// SmartEditor nests a div per component; see sliceElement().
 	const html =
 		'<html><body><div class="wrap"><div class="se-main-container">' +
 		'<div class="se-component"><div class="se-module"><p>first component</p></div></div>' +
@@ -704,8 +689,8 @@ test("naver is read from the mobile host whichever host was asked for", async ()
 });
 
 test("naver markup drift is reported, not returned as an empty post", async () => {
-	// This is the regression the handler exists for: MagPi's readability pass turned
-	// the desktop iframe page into a 0-byte document and called it a success.
+	// A mobile page without a known container (login wall, redesign) is an error, not an
+	// empty post.
 	const stub = stubFetch({ "m.blog.naver.com": "<html><body><p>login wall</p></body></html>" });
 	try {
 		await assert.rejects(() => naverBlogHandler.fetch(NAVER, ctx), /Could not find the post container/);
@@ -735,9 +720,6 @@ test("every handler is registered, at load and at session_start", () => {
 		on: (name, handler) => events.push([name, handler]),
 	});
 	assert.deepEqual(new Set(emitted.map(([name]) => name)), new Set(["magpi:register-handler"]));
-	// Names matter: pi-magpi's registerHandler() replaces a handler with the same
-	// name, which is how `reddit` shadows the built-in instead of racing it, and how
-	// the new names avoid colliding with one.
 	assert.deepEqual(
 		emitted.map(([, payload]) => (payload as { name: string }).name),
 		["reddit", "discourse", "naver-blog"],

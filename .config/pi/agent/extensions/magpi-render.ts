@@ -12,8 +12,8 @@
  *
  * Design notes for anyone changing this file:
  *
- *   - **Every tunable is in TUNING, with the measurement that set it.** Change a value
- *     with new evidence, not taste.
+ *   - **Every tunable is in TUNING.** A comment beside a value says what breaks if it
+ *     moves; change it with new evidence, not taste.
  *   - **Readability is a candidate, not the extractor.** It drops tables, which on a
  *     catalogue page are the content; see `TUNING.extract`.
  *   - **Extraction runs in the page**, so visibility comes from `getComputedStyle` and box
@@ -52,15 +52,13 @@ export const TUNING = {
 		pollMs: 400,
 		/**
 		 * Consecutive polls with identical all-frame text before the page counts as
-		 * settled: 4 x 400 ms = 1.6 s.
-		 * Measured: the catalogue page pauses mid-load for 1.4 s (at 584 chars) and 2.4 s (at
-		 * 14,104). A 700 ms window took the first pause for the end and lost all 11
-		 * tables while reporting success in 2.9 s.
+		 * settled: 4 x 400 ms = 1.6 s. Shorter windows take a mid-load pause for the end: 700 ms
+		 * lost a catalogue page's tables while reporting success.
 		 */
 		stableRounds: 4,
 		/**
-		 * Quiet time since the last content-bearing response.
-		 * Measured: the catalogue page's data XHRs arrive in bursts up to ~1.2 s apart.
+		 * Quiet time since the last content-bearing response. Data XHRs can arrive in bursts
+		 * over a second apart.
 		 */
 		networkIdleMs: 1_500,
 		/**
@@ -68,14 +66,11 @@ export const TUNING = {
 		 * a beacon that never answers, not data on its way. This is also the longest a single
 		 * data request is waited for, so too short loses a slow API's content silently and too
 		 * long only costs time on pages with a request that never ends.
-		 * Not measured: how long legitimate requests take. Measured cost: on a furniture shop's
-		 * home page a same-site bot-check script never answered, so the page, stable from
-		 * ~4.5 s, settled at 9.9 s.
 		 */
 		staleRequestMs: 8_000,
 		/**
-		 * Never settle earlier than this.
-		 * Measured: the catalogue page's first table appears at 4.6 s, all 11 by 5.3 s.
+		 * Never settle earlier than this: a JS-built catalogue's first table can take seconds
+		 * to appear.
 		 */
 		minWaitMs: 3_000,
 		/**
@@ -87,16 +82,14 @@ export const TUNING = {
 		 * Hard ceiling. Hitting it while text is still growing is reported rather than
 		 * quietly returned, because a truncated page that looks successful is the
 		 * failure this file exists to prevent.
-		 * Measured renders settle in 4-15 s.
 		 */
 		maxWaitMs: 25_000,
 		/**
 		 * A page this short that matches `empty.botPattern` does not settle before the cap. A
 		 * JS challenge ("Just a moment...") holds still for seconds before it navigates to the
 		 * real page, and stability alone would return the challenge. Longer pages are read as
-		 * articles mentioning one of the words, which must not wait out the cap.
-		 * Not measured against a real challenge. The cost: a short hard block ("Access
-		 * denied") waits out the cap.
+		 * articles mentioning one of the words, which must not wait out the cap. The cost: a
+		 * short hard block ("Access denied") waits out the cap.
 		 */
 		challengeMaxChars: 1_000,
 		/** A response only resets the idle timer when it could carry content. */
@@ -130,8 +123,7 @@ export const TUNING = {
 	scroll: {
 		/**
 		 * 12 screens at two per poll take 6 polls, about `minWaitMs`, so a page that settles
-		 * anyway is not held back by its own length. Measured: one screen per poll held the
-		 * 9-screen shop page back 5 s.
+		 * anyway is not held back by its own length; one screen per poll held long pages back.
 		 */
 		maxScreens: 12,
 		screensPerPoll: 2,
@@ -144,10 +136,9 @@ export const TUNING = {
 	/**
 	 * Third-party requests failed before they leave the browser.
 	 *
-	 * Measured: 80 of the catalogue page's 245 responses were third-party (datadog RUM,
-	 * criteo, channel.io) and kept the idle timer from settling for 1.5 s; channel.io's chat
-	 * widget is also a frame of its own. Every request is intercepted over BiDi and continued
-	 * unless its host matches below, which costs one loopback round trip per request.
+	 * Ad, analytics and chat traffic holds the idle timer back and can add frames of its own
+	 * (a chat widget). Every request is intercepted over BiDi and continued unless its host
+	 * matches below, which costs one loopback round trip per request.
 	 *
 	 * Matched as a domain and its subdomains, and never against the page's own registrable
 	 * domain, so reading amplitude.com itself still loads amplitude.com. Ads and analytics
@@ -173,8 +164,8 @@ export const TUNING = {
 		/**
 		 * Coverage = extracted plain text / `document.body.innerText`, the rendered-text
 		 * yardstick. Readability only gets a turn when the layout pass scores below this.
-		 * Measured: the catalogue page layout 0.97 with 11 tables vs Readability 0.08 with 0 tables,
-		 * so the rule disqualifies it without a special case.
+		 * On a catalogue page Readability scores far below the layout pass, so the rule
+		 * disqualifies it without a special case.
 		 */
 		weakCoverage: 0.6,
 		/** A table in the output means catalogue-shaped, and Readability would drop it. */
@@ -195,9 +186,8 @@ export const TUNING = {
 	boilerplate: {
 		/**
 		 * `FORM` is deliberately absent: a page wrapped whole in one form (JSP and ASP.NET
-		 * sites do this) lost everything. Measured: a statute page's frame holds 144,599
-		 * characters inside `<form id="searchForm">` and rendered to 70. The controls are
-		 * skipped one by one instead, and a search form is `role=search`.
+		 * sites do this) lost everything. The controls are skipped one by one instead, and a
+		 * search form is `role=search`.
 		 */
 		skipTags: [
 			"SCRIPT", "STYLE", "NOSCRIPT", "SVG", "CANVAS", "TEMPLATE", "LINK", "META", "HEAD",
@@ -221,9 +211,8 @@ export const TUNING = {
 		"^(Product|Article|NewsArticle|BlogPosting|TechArticle|FAQPage|QAPage|Recipe|SoftwareApplication|Offer|AggregateOffer|Dataset|Book)$",
 
 	/**
-	 * Browser process. One per render, killed afterwards; there is no pool. A pooled instance
-	 * would save the measured 1.3 s startup, which is small next to a 6-15 s render and not
-	 * worth the lifetime bugs until it is.
+	 * Browser process. One per render, killed afterwards; no pool: startup is small next to a
+	 * render, and a pool brings lifetime bugs.
 	 */
 	browser: {
 		/**
@@ -252,26 +241,25 @@ export const TUNING = {
 		],
 		startupTimeoutMs: 20_000,
 		/**
-		 * Launches tried when Firefox exits before announcing its BiDi port.
-		 * Measured: about 1 render in 150 fails within a second, Firefox exiting 0 with only
-		 * its headless banner on stderr, and succeeds when called again; cause unknown. A
-		 * startup timeout is not retried: it has already cost 20 s.
+		 * Launches tried when Firefox exits before announcing its BiDi port: it occasionally
+		 * exits 0 within a second, cause unknown, and succeeds when launched again. A startup
+		 * timeout is not retried: it has already cost `startupTimeoutMs`.
 		 */
 		startupAttempts: 2,
 		startupRetryDelayMs: 1_000,
 		commandTimeoutMs: 30_000,
 		/**
 		 * Browsers alive at once; later renders queue. MagPi fetches a batch of URLs in
-		 * parallel and any of them may escalate, so this bounds a batch of shells to two
-		 * Firefox processes. Not measured: a queued render still counts against MagPi's 90 s
-		 * per-fetch deadline, which is what keeps this above one.
+		 * parallel and any of them may escalate, so this bounds a batch of shells. A queued
+		 * render still counts against MagPi's per-fetch deadline, which is what keeps this
+		 * above one.
 		 */
 		maxConcurrent: 2,
 	},
 
 	/** `interactive: true`: a visible window, read once the person at it confirms in pi. */
 	interactive: {
-		/** How long the confirm dialog waits for the person at the window. Not measured. */
+		/** How long the confirm dialog waits for the person at the window. */
 		waitForUserMs: 600_000,
 	},
 
@@ -279,31 +267,30 @@ export const TUNING = {
 	capture: {
 		/**
 		 * HTML longer than this is cut in the tool result; the whole document is saved beside
-		 * the `/magpi-render` output either way. Not measured: 50,000 characters is roughly
-		 * 15,000 tokens, the most one page's markup should cost a turn.
+		 * the `/magpi-render` output either way. 50,000 characters is roughly 15,000 tokens,
+		 * the most one page's markup should cost a turn.
 		 */
 		htmlInlineMaxChars: 50_000,
 		/**
-		 * Failed requests listed in a tool result, and how much of each URL. Not measured. A
-		 * page whose widget never appears (a .onion CAPTCHA page's reCAPTCHA) only explains
-		 * itself through these; the list says which request and why.
+		 * Failed requests listed in a tool result, and how much of each URL. A page whose
+		 * widget never appears (a CAPTCHA) only explains itself through these.
 		 */
 		maxFailedRequests: 30,
 		failedUrlMaxChars: 200,
 		/**
-		 * Errors meaning the page or the browser cancelled the request itself, counted rather
-		 * than listed. Measured: 15 of a Google results page's 17 failures were these, telemetry
-		 * beacons dropped on navigation, burying the two that mattered (HTTP 429 and 403).
+		 * Errors meaning the page or the browser cancelled the request itself (beacons dropped
+		 * on navigation), counted rather than listed so they do not bury the failures that
+		 * explain a page.
 		 */
 		cancelledErrors: ["NS_ERROR_ABORT", "NS_BINDING_ABORTED"],
-		/** Settling scrolls the page down; after scrolling back to the top, this lets it repaint. Not measured. */
+		/** Settling scrolls the page down; after scrolling back to the top, this lets it repaint. */
 		repaintMs: 300,
 		/** Dropped from the profile when a screenshot is wanted, since it blocks every image. */
 		imagePrefPattern: "permissions.default.image",
 		/**
 		 * Captures (PNG, HTML) kept per cache directory; older ones are deleted on each save, so
-		 * the cache cannot grow without bound. Measured captures ran 6-150 KB, so this is a few
-		 * MB at most. A capture is overwritten per URL, so this counts distinct pages.
+		 * the cache cannot grow without bound. A capture is overwritten per URL, so this counts
+		 * distinct pages.
 		 */
 		keepFiles: 40,
 		/** What `pruneCaptures` may delete; `/magpi-render`'s markdown and tor's data stay. */
@@ -314,18 +301,13 @@ export const TUNING = {
 	empty: {
 		/** Below this many characters, a rendered page has told us nothing. */
 		minChars: 200,
-		/**
-		 * A frame with less visible text than this is furniture, not content.
-		 * Measured: a chat widget's frame renders 22 characters; the shop page's smallest
-		 * content frame (Q&A) has 1,499.
-		 */
+		/** A frame with less visible text than this is furniture (a chat widget), not content. */
 		frameMinChars: 200,
 		/** Signals in the rendered text that name *why* it is empty. */
 		loginPattern: "(로그인|로그인이 필요|sign in|log in|login required|create an account)",
 		/**
-		 * "security check" and "one more step" are from a .onion search engine's CAPTCHA page,
-		 * whose short variant never says "captcha" (measured: 72 characters, reported as
-		 * "nothing settled" instead of a bot check).
+		 * "security check" and "one more step" are from a CAPTCHA page whose short variant
+		 * never says "captcha".
 		 */
 		botPattern:
 			"(are you a robot|captcha|cloudflare|just a moment|access denied|unusual traffic|security check|one more step|verify you are human)",
@@ -341,10 +323,8 @@ export const TUNING = {
 	 */
 	detect: {
 		/**
-		 * A `webpage` result smaller than this is a shell, not a page.
-		 * Measured: a landing page cached 0 bytes under a healthy title, the catalogue page
-		 * 315 bytes of footer. No byte threshold catches a partial loss; frames do, in
-		 * `escalation()`.
+		 * A `webpage` result smaller than this is a shell, not a page. No byte threshold
+		 * catches a partial loss; frames do, in `escalation()`.
 		 */
 		minContentBytes: 600,
 		/**
@@ -369,9 +349,8 @@ export const TUNING = {
 	escalate: {
 		/**
 		 * Asked of every server. Sites behind Cloudflare's "Markdown for Agents" answer in
-		 * markdown; everything else ignores it and sends HTML.
-		 * Measured: blog.cloudflare.com returned 18,334 bytes of markdown with front matter,
-		 * where MagPi's own extraction of the HTML kept 9,403 characters.
+		 * markdown, which beats MagPi's extraction of their HTML; everything else ignores it
+		 * and sends HTML.
 		 */
 		accept: "text/markdown, text/html;q=0.9, */*;q=0.8",
 		/** MagPi's own cap on a response body. */
@@ -384,8 +363,6 @@ export const TUNING = {
 		/**
 		 * Prose embedded in the page's data is used instead of rendering only past this much.
 		 * Below it, the strings are as likely to be labels and SEO text as the content.
-		 * Measured: no shell so far clears it (the most was 650 characters of headlines), so
-		 * they render; the server-rendered pages that carry 20 KB of copy are not shells.
 		 */
 		embeddedMinChars: 1_500,
 		embeddedMaxChars: 20_000,
@@ -477,6 +454,8 @@ export function isContentBearing(
 	if (!response) return false;
 	const { statusMin, statusMax, mimePattern } = TUNING.settle.contentBearing;
 	if (response.status < statusMin || response.status > statusMax) return false;
+	// No Content by definition, whatever type it declares: analytics beacons answer this way.
+	if (response.status === 204 || response.status === 205) return false;
 	const substantial =
 		(response.bodySize ?? 0) > 0 || new RegExp(mimePattern, "i").test(response.mimeType ?? "");
 	if (!substantial) return false;
@@ -509,8 +488,7 @@ export interface SettleFacts {
 	scrolling?: boolean;
 	/**
 	 * A person confirmed the window shows the page. Then stable text is enough: the network
-	 * and bot-check conditions are dropped. Measured: on reCAPTCHA's demo the solved page never
-	 * went network-quiet and was read at the cap, 25 s under Firefox and 60 s under Tor.
+	 * and bot-check conditions are dropped, since a solved CAPTCHA page may never go quiet.
 	 */
 	confirmed?: boolean;
 }
@@ -531,8 +509,8 @@ export function shouldSettle(facts: SettleFacts, maxWaitMs = TUNING.settle.maxWa
 
 /**
  * Whether a finished render is to be reported as a bot check. Never after a person confirmed
- * the window: their word outranks wording, and a solved page can name its CAPTCHA (measured:
- * hCaptcha's success page says `hcaptcha.com` and was reported as a bot check).
+ * the window: their word outranks wording, and a solved page can name its CAPTCHA
+ * (hCaptcha's success page says `hcaptcha.com`).
  */
 export function reportsChallenge(text: string, confirmed: boolean): boolean {
 	return !confirmed && isChallenge(text, text.length);
@@ -583,7 +561,7 @@ export function toFrameResult(
  *
  * On a page measured through `innerText` it cannot exceed 1, since the extraction reads a
  * subset of the same text. A page with shadow roots is measured by walking text nodes,
- * whose whitespace counts differently: a fully read web-component page measured 1.02.
+ * whose whitespace counts differently and can slightly exceed 1.
  */
 export function coverageOf(frame: Pick<FrameResult, "plainLen" | "visibleLen">): number {
 	return frame.visibleLen > 0 ? Math.min(1, frame.plainLen / frame.visibleLen) : 0;
@@ -598,13 +576,7 @@ export function chooseExtractor(frame: FrameResult): { chosen: "layout" | "reada
 	return { chosen: readCoverage > coverage ? "readability" : "layout", coverage };
 }
 
-/**
- * One document out of every frame that held something, in tree order.
- *
- * Both candidates contribute markdown: Readability's HTML is walked by the same converter
- * first, so a chosen article keeps its headings and lists and no HTML tag can reach the
- * document.
- */
+/** One document out of every frame that held something, in tree order. */
 export function assembleMarkdown(url: string, frames: FrameResult[]): string {
 	const sections: string[] = [`# ${url}`];
 	for (const frame of frames) {
@@ -669,8 +641,7 @@ export function emptyDetail(
 /**
  * The page's own text: the rendered plain text without the `# <url>` heading
  * `assembleMarkdown` puts first. Verdicts read this, not the document: a URL is not page
- * text, and one containing "recaptcha" read as a bot check (measured: Google's reCAPTCHA
- * demo, solved in an interactive window, was reported as "served a bot check").
+ * text, and one containing "recaptcha" read as a bot check.
  */
 export function pageText(plain: string, href: string): string {
 	const heading = `# ${href}`;
@@ -689,8 +660,7 @@ export function minCharsFor(interactive: boolean): number {
 /**
  * Furniture, not content: an ad syncframe, about:blank, or a chat widget. In an interactive
  * render only a frame without text is: the person saw the page, and a short frame can be what
- * explains it (measured: reCAPTCHA's "automated queries" refusal sits in its own iframe and
- * was dropped, leaving only the form).
+ * explains it (a CAPTCHA's refusal can sit in its own iframe).
  */
 export function isFurniture(frame: { visibleLen: number; plainLen: number; markdown: string }, interactive = false): boolean {
 	if (interactive) return frame.markdown.trim().length === 0;
@@ -719,12 +689,8 @@ export async function retryStartup<T>(
 }
 
 /**
- * The browser this machine has, or nothing.
- *
- * Absolute candidates first, then `PATH`, because a Firefox installed by Homebrew's
- * formula, Nix or a Flatpak wrapper sits somewhere no fixed list can predict. `exists`
- * and `pathEnv` are injected so both outcomes are testable without depending on what the
- * machine running the checks happens to have.
+ * The browser this machine has, or nothing, in `TUNING.browser`'s order. `exists` and
+ * `pathEnv` are injected so both outcomes are testable.
  */
 export function findBrowser(
 	configured: string | undefined,
@@ -837,10 +803,7 @@ export interface FetchDetails {
 /**
  * Whether a `magpi_fetch` result is a shell worth re-reading through the browser.
  *
- * Deliberately narrow. It fires on MagPi's default webpage handler returning almost
- * nothing, and on nothing else: a specialised handler's thin answer is a different
- * failure, a cloned repo is small by design, and this extension's own handler must not
- * re-trigger itself.
+ * Deliberately narrow; the criteria and why are in `TUNING.detect`.
  */
 export function isThinFetch(details: FetchDetails | undefined, isError = false): boolean {
 	if (isError || !details) return false;
@@ -1075,10 +1038,9 @@ export function markdownTitle(markdown: string): string | undefined {
 /**
  * A WebSocket client over a raw socket.
  *
- * Node's global `WebSocket` honours `HTTP(S)_PROXY`, which this machine sets globally,
- * and sends even a loopback connection through the proxy, where the upgrade fails with
- * an immediate close. `NO_PROXY=localhost,127.0.0.1` would fix that too; this keeps the
- * renderer independent of it. Only what BiDi needs is implemented: text frames, server
+ * Node's global `WebSocket` can send even a loopback connection through `HTTP(S)_PROXY`,
+ * where the upgrade fails with an immediate close; a raw socket keeps the renderer
+ * independent of proxy settings. Only what BiDi needs is implemented: text frames, server
  * pings, close.
  */
 export class RawWebSocket {
@@ -1237,11 +1199,10 @@ function pageConfig(): string {
 /**
  * Visible text length, the yardstick for both settling and coverage.
  *
- * `innerText` does not see into shadow roots: on msn.com, web components throughout,
- * `body.innerText` is 0 characters. Adding each shadow root's `innerText` is not enough
- * either, since text slotted into a nested component belongs to neither (it missed two
- * thirds of msn.com). So a page with any shadow root is measured by walking the composed
- * tree; a page without one keeps `innerText`, which is cheaper.
+ * `innerText` does not see into shadow roots, and adding each shadow root's `innerText`
+ * still misses text slotted into nested components. So a page with any shadow root is
+ * measured by walking the composed tree; a page without one keeps `innerText`, which is
+ * cheaper.
  */
 const VISIBLE_TEXT = `const __magpiVisibleLen = () => {
   const body = document.body;
@@ -1859,9 +1820,8 @@ async function renderNow(
 		let blocked = 0;
 		/**
 		 * Requests in flight, by id, with their start time for `TUNING.settle.staleRequestMs`.
-		 * Not a counter: a failed request may never report back (measured: blocked
-		 * doubleclick requests from a YouTube frame sent no `network.fetchError`, holding the
-		 * page to the cap). A failed request leaves when it is failed; a redirect keeps its id.
+		 * Not a counter: a failed request may never report back (a blocked request can send no
+		 * `network.fetchError`). A failed request leaves when it is failed; a redirect keeps its id.
 		 */
 		const inflight = new Map<string, number>();
 		const requestLog = new RequestLog();
@@ -1972,8 +1932,7 @@ async function renderNow(
 		});
 		// Every request pauses until the handler above continues or fails it.
 		// Off whenever a person is at the window: interception stalled reCAPTCHA's scripts under
-		// Tor Browser in 6 of 6 runs (see `tor-render.ts`), and the widget is what the window is
-		// for. Not measured under plain Firefox; a few trackers more is the cheaper risk.
+		// Tor Browser (see `tor-render.ts`), and the widget is what the window is for.
 		if (TUNING.block.enabled && options.intercept !== false && !options.interactive) {
 			await send("network.addIntercept", { phases: ["beforeRequestSent"] });
 		}
@@ -2065,8 +2024,7 @@ async function renderNow(
 			};
 			onUpdate?.(`rendering ${target.host}: ${total} chars, ${responses} responses, ${blocked} blocked`);
 			if (facts.elapsedMs >= maxWaitMs || !shouldSettle(facts, maxWaitMs)) continue;
-			// The first "settled" can be a pause: on the catalogue page it fell at 2,767 of
-			// 14,296 characters.
+			// The first "settled" can be a mid-load pause; see `TUNING.settle.confirmMs`.
 			await new Promise((resolve) => setTimeout(resolve, TUNING.settle.confirmMs));
 			const after = await measure();
 			if (after !== total) {
@@ -2340,8 +2298,8 @@ export function webpageHandler(deps: WebpageDeps): MagpiHandlerLike {
 		},
 		fetch: async (url: URL, ctx: MagpiFetchContext) => {
 			// MagPi's `llms.txt` probe, repeated: handing the URL to its defaultFetch instead
-			// would cost a second GET of the page for the signals (4.5 s on one slow site). A
-			// test fails if MagPi changes the probe.
+			// would cost a second GET of the page for the signals. A test fails if MagPi changes
+			// the probe.
 			for (const name of llmsProbes(url, ctx.mode)) {
 				try {
 					const probe = await magpi.httpGet(`${url.origin}/${name}`, ctx.signal);
@@ -2487,7 +2445,7 @@ export function fetchProperties(browser: string): Record<keyof FetchParams, { ty
 		interactive: {
 			type: "boolean",
 			description:
-				`Open a visible ${browser} window on this machine and wait (up to 10 minutes) until the user, after solving a ` +
+				`Open a visible ${browser} window on this machine and wait (up to ${TUNING.interactive.waitForUserMs / 60_000} minutes) until the user, after solving a ` +
 				"CAPTCHA or check in it, confirms in pi; then read the page. Only when the user asks for it.",
 		},
 	};
@@ -2495,8 +2453,8 @@ export function fetchProperties(browser: string): Record<keyof FetchParams, { ty
 
 /**
  * TypeBox is a dependency of pi, not of this directory, and a local extension
- * cannot resolve packages under `npm/node_modules` (measured: bare imports fail with
- * ERR_MODULE_NOT_FOUND). A tool schema is plain JSON Schema at runtime, so the
+ * cannot always resolve packages under `npm/node_modules`. A tool schema is plain JSON
+ * Schema at runtime, so the
  * literal works whether or not the import resolves.
  */
 export async function fetchParameters(browser: string): Promise<unknown> {
@@ -2581,13 +2539,13 @@ export default async function (pi: ExtensionAPI) {
 			"Fetch a URL through the installed Firefox, so pages that build their content with JavaScript can be read. " +
 			"Use when magpi_fetch returned a near-empty page, boilerplate only, or a shell without the data you asked for. " +
 			"Waits for the page to stop changing, reads every frame (iframes included), converts tables to markdown, and " +
-			"lifts schema.org data. Costs a browser launch and 6-15 seconds, so it is the escalation and not the default. " +
+			"lifts schema.org data. Costs a browser launch and several seconds, so it is the escalation and not the default. " +
 			"Returns markdown; `html` adds the rendered HTML and `screenshot` a PNG of the top of the page. " +
 			"`interactive` opens a visible window for the user to get past a CAPTCHA, and needs the user at this machine. " +
 			"Throws rather than return an empty document, naming a login wall or bot check when that is what happened.",
 		promptSnippet: "Read a JavaScript-rendered page through Firefox when magpi_fetch comes back thin",
 		promptGuidelines: [
-			"Reach for magpi_fetch_rendered only after magpi_fetch returns a page that is empty, boilerplate, or missing the content the page visibly has. It costs a browser launch and up to 15 seconds.",
+			"Reach for magpi_fetch_rendered only after magpi_fetch returns a page that is empty, boilerplate, or missing the content the page visibly has. It costs a browser launch and several seconds.",
 			"Say in the answer that the content came from a rendered page, since it is a different source from the server's HTML.",
 			"Call magpi_fetch_rendered with interactive: true only when the user asks for it, typically after it returned a bot check or CAPTCHA; the user has to be at this machine to solve it in the window.",
 		],

@@ -7,9 +7,7 @@
  * the first pins the failure itself, so a pi or bridge release that changes either side
  * shows up here rather than as a failed turn.
  *
- * The last case runs the installed bridge's own replay on the same failure and fails
- * once the bridge orders custom sections itself: that is the signal to delete the
- * extension, this file and its README row.
+ * The last case is the extension's removal signal (see its header).
  */
 
 import assert from "node:assert/strict";
@@ -91,6 +89,20 @@ test("replay order: built-ins are skipped, a removal drops the name, a re-add go
 		{ role: "system", sections: { a: "1", b: "3" } },
 	]);
 	assert.deepEqual(order, ["b", "a"]);
+});
+
+test("every section pi's own builder emits counts as built-in, never as a custom one", () => {
+	// pi's built-ins never live in systemPromptOptions.sections; one taken for custom
+	// would be pre-inserted there as a placeholder.
+	const options = normalizeBuildSystemPromptOptions({
+		cwd: "/work",
+		model: { id: "m", name: "M", provider: "p" },
+		appendSystemPrompt: "extra",
+		contextFiles: [{ path: "/work/AGENTS.md", content: "rules" }],
+	});
+	const sections = buildSystemPromptSections(options);
+	assert.ok("model" in sections, "pi no longer emits a model section: update this case");
+	assert.deepEqual(replayedSectionOrder([{ role: "system", sections }]), []);
 });
 
 test("pi-claude-bridge still misorders custom sections (#153), so the workaround is needed", async (t) => {

@@ -2,25 +2,18 @@
  * magpi-handlers.ts - this machine's local MagPi fetch handlers
  *
  * One file for every handler that shadows or extends `pi-magpi`, so there is a
- * single place to look when a site starts returning junk. Each section below
- * states what was measured, since a handler that is not needed is pure liability:
+ * single place to look when a site starts returning junk. Why each one exists:
  *
- * - **reddit** — Reddit closed every anonymous read path reachable from here:
- *   `www.reddit.com/*.json`, `api.reddit.com` and `oauth.reddit.com` answer 403,
- *   `old.reddit.com` 302s to `/login?reason=lor2`, `r.jina.ai` relays the block
- *   page, PullPush answers 429, public Redlib instances sit behind Anubis
- *   proof-of-work. Self-service API keys ended with the Responsible Builder Policy
- *   (r/redditdev, Nov 2025). MagPi's own handler readability-parses the login page
- *   into a 20-byte "Skip to main content" document and *reports success*, caching
- *   it for `ttlHours`. Falls back to the Arctic Shift archive instead.
- * - **discourse** — measured on a 169-reply thread at discuss.python.org: the
- *   server-rendered HTML MagPi reads carries only the first 18 posts, silently, so
- *   every long thread loses its conclusion. `/t/<id>.json?print=true` returns all
- *   169. Claimed on URL shape *plus* a slug or a Discourse-named host, because the
- *   shape alone also fits `v2ex.com/t/<id>`, which is not Discourse.
+ * - **reddit** — every anonymous reddit read path answers 403 or a login redirect
+ *   from here, and there are no self-service API keys. MagPi's own handler parses the
+ *   login page into a near-empty document and *reports success*, caching it for
+ *   `ttlHours`. Falls back to the Arctic Shift archive instead.
+ * - **discourse** — the server-rendered HTML MagPi reads carries only the first ~20
+ *   posts, silently. `/t/<id>.json?print=true` returns the stream, rendered up to
+ *   MAX_POSTS with a visible note past it. Claimed per `looksLikeDiscourseTopic()`.
  * - **naver-blog** — `blog.naver.com/<id>/<logNo>` puts the post inside an iframe,
- *   so readability returns a **0-byte** document. The mobile host renders the same
- *   post server-side.
+ *   so readability returns an empty document. The mobile host renders the same post
+ *   server-side.
  *
  * Shared ground rules:
  *
@@ -38,15 +31,10 @@
  *   then falls back to a stale cache entry if it has one and reports the error
  *   otherwise, which is the behaviour worth having.
  * - **Every request here walks its redirect chain by hand, checking each hop.** MagPi
- *   runs `assertPublicTarget()` on the URL the model supplied *before* it resolves a
- *   handler (its `index.ts`: guard, then `resolveHandler`), so the entry point is
- *   covered and the derived URLs below stay on fixed or same-origin hosts. What that
- *   preflight cannot cover is a hop — its own comment says "a redirect hop to a
- *   private address can still slip through" — and `fetch`'s default
- *   `redirect: "follow"` takes such a hop silently. So `getJson`/`getHtml` use
- *   `redirect: "manual"` and re-check every hop against loopback, link-local and
- *   private ranges, the same list MagPi checks, restated for the same reason its
- *   types are.
+ *   checks the URL the model supplied before choosing a handler, but not redirect
+ *   hops, and `fetch`'s default `redirect: "follow"` would take a hop into a private
+ *   range silently. So `getJson`/`getHtml` use `redirect: "manual"` and re-check every
+ *   hop (`isPrivateAddress`).
  *
  * What a user needs to know from outside is in README.md.
  *
@@ -61,11 +49,8 @@
  *      JSON endpoint, an archive, or a host serving the same content unwrapped.
  *   4. The failure is silent. A visible error already tells the truth.
  *
- * Measured and rejected on those grounds: wiki.archlinux.org, gist.github.com, dev.to,
- * Substack and Hugging Face (all parse fine), the big Korean forums and X/Discord (no
- * keyless path), YouTube transcripts (no stable endpoint). Rejected despite working: a
- * parts catalogue's undocumented JSON API and a shop's iframe endpoints - those two go
- * through magpi-render.ts instead, which consumes the page the way the site intends.
+ * A page that needs a browser (iframe shop, JS-built catalogue) belongs in
+ * magpi-render.ts, not here.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -326,9 +311,7 @@ function firstMatch(html: string, patterns: RegExp[]): string | undefined {
  *
  * A non-greedy `([\s\S]*?)</div>\s*</div>` regex cannot do this and quietly gets it
  * wrong: naver's SmartEditor nests a div per component, so it stopped at the first
- * inner component and returned a *fraction* of the post (measured: 1.1 KB of a post
- * that goes on for pages). Losing the tail silently is exactly the failure this file
- * exists to prevent.
+ * inner component and returned a *fraction* of the post, silently.
  */
 export function sliceElement(html: string, openTagStart: number): string | undefined {
 	const tagEnd = html.indexOf(">", openTagStart);
@@ -523,7 +506,7 @@ export const redditHandler: MagpiHandler = {
 
 // ================================================================ discourse
 
-/** Posts rendered from a topic. Discourse threads run to hundreds; the tail is rarely the point. */
+/** Posts rendered from a topic. Past this, a note says how many were left out, so the cut is visible. */
 const MAX_POSTS = 60;
 /** Per-post cap, in characters. */
 const MAX_POST_CHARS = 2500;
@@ -582,13 +565,9 @@ export function discourseTopicId(url: URL): string | null {
 /**
  * Hosts that say "Discourse" in their own name.
  *
- * Deliberately patterns and not a list of forums: a list of third-party hostnames is
- * an external fact that goes stale, and `check.sh` could not detect the drift without
- * asking the network, which the test file does not do. These four patterns are
- * Discourse's *own* naming (its hosted domains and the convention its installs
- * follow), so they age with the project rather than with anyone's forum. `forums.` is
- * left out on purpose: XenForo and phpBB use it at least as often, and a canonical
- * Discourse URL on such a host already carries a slug.
+ * Patterns from Discourse's own naming, not a list of forums: a host list goes stale
+ * with no test able to notice. `forums.` is left out because XenForo and phpBB use it
+ * too, and a canonical Discourse URL there carries a slug anyway.
  */
 export function isDiscourseHost(hostname: string): boolean {
 	const host = hostname.toLowerCase();
@@ -605,15 +584,14 @@ export function isDiscourseHost(hostname: string): boolean {
  *
  * Shape alone is not enough, and the cost of getting it wrong is not a slow read but
  * an unreadable page: a handler cannot hand a URL back to MagPi's default one, so a
- * false positive turns a page that read fine into an error. Measured collision:
- * `v2ex.com/t/1012345`, a busy non-Discourse forum, has exactly the slug-less shape.
+ * false positive turns a page that read fine into an error. `v2ex.com/t/<id>`, not
+ * Discourse, has exactly the slug-less shape.
  *
  * So a claim needs the shape *and* one piece of corroboration: a slug, which every
  * canonical Discourse URL carries and V2EX's shape does not have, or a hostname that
  * names Discourse itself. Neither is proof, and an unlisted install linked by its
  * slug-less short form is not claimed — that page then reads through MagPi's default
- * handler, truncated to the posts in the crawler HTML. Losing the tail is the bug this
- * handler exists to fix, so that is a real cost; it is the smaller one.
+ * handler, truncated to the posts in the crawler HTML: a real cost, but the smaller one.
  */
 export function looksLikeDiscourseTopic(url: URL): boolean {
 	const ref = discourseTopicRef(url);
@@ -642,25 +620,18 @@ export function renderTopic(topic: DiscourseTopic, host: string): string {
 	return lines.join("\n");
 }
 
-/**
- * Matched by URL shape plus corroboration, not by host: Discourse is self-hosted on
- * arbitrary domains and there is no way to know from the URL alone. `looksLikeDiscourseTopic()`
- * above states what "corroboration" means and why a shape-only rule was not enough
- * — NodeBB uses `/topic/<id>/<slug>`, Flarum `/d/<slug>-<id>`, phpBB `viewtopic.php`,
- * but V2EX uses `/t/<id>` and is not Discourse. A site that clears the rule without
- * being Discourse still gets a clear error rather than a wrong document, since a
- * handler cannot hand the URL back to MagPi's default one.
- */
+/** Claimed by `looksLikeDiscourseTopic()`; NodeBB, Flarum and phpBB URLs never fit the shape. */
 export const discourseHandler: MagpiHandler = {
 	name: "discourse",
-	description: "Discourse forum topics: the whole thread via /t/<id>.json, not just the ~20 posts in the crawler HTML",
+	description:
+		`Discourse forum topics via /t/<id>.json: up to ${MAX_POSTS} posts with a visible truncation note, not the crawler HTML's silent ~20`,
 	match: looksLikeDiscourseTopic,
 	async fetch(url, ctx) {
 		const id = discourseTopicId(url);
 		if (!id) throw new Error(`No Discourse topic id in ${url.href}`);
 		let topic: DiscourseTopic;
 		try {
-			// print=true returns the whole stream (up to 1000 posts) in one request
+			// print=true returns the full stream in one request, not the default 20-post window
 			// instead of the 20-post window the topic endpoint gives by default.
 			topic = (await getJson(`${url.origin}/t/${id}.json?print=true`, ctx.signal, {
 				"user-agent": BROWSER_UA,
@@ -723,10 +694,8 @@ function naverTitle(html: string): string | undefined {
 }
 
 /**
- * The desktop host frames the post in an iframe, so MagPi's readability pass
- * returns an empty document (0 bytes, reproduced from this cache). The mobile host
- * serves the same post inline, which is what this reads — for both hosts, so the
- * result does not depend on which URL was pasted.
+ * Reads the mobile host whichever host was pasted (see the header), so the result
+ * does not depend on the URL form.
  */
 export const naverBlogHandler: MagpiHandler = {
 	name: "naver-blog",

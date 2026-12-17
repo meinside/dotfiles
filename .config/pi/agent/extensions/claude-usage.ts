@@ -13,7 +13,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 /** utilization: fraction 0..1, resetsAt: Unix seconds (as Claude Code reports them). */
 type Window = { utilization: number; resetsAt?: number; model?: string };
 
-// Claude Code reports the active model's own weekly window (Fable's, for now) as
+// Claude Code reports the active model's own weekly window as
 // seven_day_overage_included, which the bridge abbreviates to 7d_oi. It only
 // arrives while that model is in use, so the model it came with is kept as its label.
 const MODEL_WINDOW = "7d_oi";

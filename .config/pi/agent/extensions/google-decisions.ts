@@ -3,26 +3,23 @@
  *
  * Registers Gemini decision models as classifiers, so codemode's `models.classify()`
  * (and `ctx.modelRegistry.classify()`) reach them like any built-in decision model:
- *
- *   google-decisions          gemini-decision-2, -1   the `google` provider's API key
- *   google-vertex-decisions   gemini-decision-2       the `google-vertex` provider's
- *                                                     credentials, project and location
+ * `google-decisions` (MODELS) on the `google` provider's API key, and
+ * `google-vertex-decisions` (VERTEX_MODELS) on the `google-vertex` provider's
+ * credentials, project and location.
  *
  * Why an extension: Google serves these only on its own Decisions API (`.../decisions`),
  * which none of pi's classifier APIs speak. It is close to TypeSafe's System One but not
  * the same: `input` instead of `state`, a bool's `criteria` as
- * `true_description`/`false_description`, and Google's own auth. pi 1.10.0 lists these
- * models only through OpenRouter, billed there.
+ * `true_description`/`false_description`, and Google's own auth.
  *
  * Credentials are read from pi at session start; a provider whose credentials are
- * missing is not registered, so a machine without them lists nothing. Vertex needs an
- * OAuth token minted from those credentials, which pi does not hand out: it is minted by
- * the `google-auth-library` copy pi itself ships for its Vertex chat models, loaded from
- * pi's package directory, never a copy of our own. Security fixes to it therefore arrive
- * with pi updates, and a pi that stops shipping it fails a case in check.sh.
+ * missing is not registered, so a machine without them lists nothing. Vertex tokens:
+ * extensions/lib/google.ts.
  *
  * REMOVE once pi supports Gemini decision models itself, along with
- * tests/google-decisions.test.ts and the README row. Two signals, whichever comes first:
+ * tests/google-decisions.test.ts and the README row; extensions/lib/google.ts and
+ * tests/google.test.ts too once google-images.ts is gone as well. Two signals,
+ * whichever comes first:
  *   - at session start, if pi already lists a classifier model under `google` or
  *     `google-vertex`, the matching provider here is not registered and pi warns once;
  *     with both covered this file does nothing at all;
@@ -32,8 +29,6 @@
  * them, not by id.
  */
 
-import { createRequire } from "node:module";
-import { join } from "node:path";
 import type {
 	ClassifierAnswer,
 	ClassifierContext,
@@ -42,7 +37,15 @@ import type {
 	Usage,
 } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getPackageDir } from "@earendil-works/pi-coding-agent";
+import {
+	ADC_MARKER,
+	type AuthHeaders,
+	type GoogleAuthCtor,
+	loadGoogleAuth,
+	postJson,
+	vertexHeaders,
+	vertexSettings,
+} from "./lib/google.ts";
 
 // ---------------------------------------------------------------- config
 
@@ -66,9 +69,6 @@ const VERTEX_HOSTS: Record<string, string> = {
 const VERTEX_INPUT_PRICE_PER_M = 0.1;
 /** Only `gemini-decision-2` is served on Vertex during the preview. */
 const VERTEX_MODELS = [{ id: "gemini-decision-2", name: "Gemini Decision 2 (Vertex)" }];
-/** pi's own marker for "credentials come from ADC", as pi-ai's google-vertex uses it. */
-const ADC_MARKER = "gcp-vertex-credentials";
-const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
 
 /**
  * USD per 1M input tokens. 0 because the key here is on the Gemini API free tier, which
@@ -172,13 +172,6 @@ export function parseUsage(usage: unknown, price = INPUT_PRICE_PER_M): Usage | u
 	};
 }
 
-/** Error text from a failed response: Google's `error.message`, else the status. */
-export function errorText(status: number, body: unknown, label = LABEL): string {
-	const error = (body as { error?: { message?: unknown; code?: unknown } } | undefined)?.error;
-	const message = typeof error?.message === "string" ? error.message : undefined;
-	return `${label} error (${status})${message ? `: ${message}` : ""}`;
-}
-
 /** A key as a literal `apiKey` value: pi reads a leading `!` as a command and `$` as a
  *  variable, so both are escaped ($$ and $!). */
 export function literalKey(key: string): string {
@@ -186,115 +179,25 @@ export function literalKey(key: string): string {
 	return escaped.startsWith("!") ? `$${escaped}` : escaped;
 }
 
-// ---------------------------------------------------------------- vertex auth
-
-type GoogleAuthCtor = new (options: {
-	keyFilename?: string;
-	scopes: string[];
-}) => { getRequestHeaders(url?: string): Promise<Headers> };
-
-/** `GoogleAuth` from the google-auth-library that pi ships, resolved from pi's package
- *  directory so it follows pi's own updates. Undefined when pi no longer ships it. */
-export function loadGoogleAuth(packageDir = getPackageDir()): GoogleAuthCtor | undefined {
-	try {
-		return createRequire(join(packageDir, "package.json"))("google-auth-library").GoogleAuth;
-	} catch {
-		return undefined;
-	}
-}
-
 /** The Vertex endpoint and credentials file from pi's `google-vertex` settings, read
  *  the way pi-ai's google-vertex reads them; undefined when they name no project or a
  *  location the Decisions API does not serve. */
 export function vertexTarget(env: Record<string, string | undefined> | undefined) {
-	const value = (name: string) => env?.[name] || process.env[name] || undefined;
-	const project = value("GOOGLE_CLOUD_PROJECT") ?? value("GCLOUD_PROJECT");
-	const location = value("GOOGLE_CLOUD_LOCATION");
-	const host = location ? VERTEX_HOSTS[location] : undefined;
-	if (!project || !host) return undefined;
+	const settings = vertexSettings(env);
+	const host = settings ? VERTEX_HOSTS[settings.location] : undefined;
+	if (!settings || !host) return undefined;
 	return {
-		baseUrl: `https://${host}/v1beta1/projects/${encodeURIComponent(project)}/locations/${location}`,
-		keyFilename: value("GOOGLE_APPLICATION_CREDENTIALS"),
+		baseUrl: `https://${host}/v1beta1/projects/${encodeURIComponent(settings.project)}/locations/${settings.location}`,
+		keyFilename: settings.keyFilename,
 	};
 }
 
 // ---------------------------------------------------------------- classify
 
-/** Auth headers for one request to `url`. */
-type AuthHeaders = (url: string, apiKey: string | undefined) => Promise<Record<string, string>>;
-
 const apiKeyHeaders: AuthHeaders = async (_url, apiKey) => {
 	if (!apiKey) throw new Error(`${LABEL}: no Gemini API key`);
 	return { "x-goog-api-key": apiKey };
 };
-
-/** Headers from google-auth-library: a bearer token it caches and refreshes, plus
- *  `x-goog-user-project` when the credentials are a user's with a quota project. */
-export function vertexHeaders(GoogleAuth: GoogleAuthCtor, keyFilename: string | undefined): AuthHeaders {
-	const auth = new GoogleAuth({ ...(keyFilename ? { keyFilename } : {}), scopes: [CLOUD_PLATFORM_SCOPE] });
-	return async (url) => Object.fromEntries(await auth.getRequestHeaders(url));
-}
-
-// ---------------------------------------------------------------- retry
-
-/** Retried statuses, as pi-ai's own provider retry has them (utils/provider-retry.js):
- *  timeouts, conflicts, rate limits and server errors. A network failure is retried
- *  too; anything else (400 safety blocks, 403 permissions) fails at once. */
-export function isRetryable(status: number | undefined): boolean {
-	return status === undefined || status === 408 || status === 409 || status === 429 || status >= 500;
-}
-
-/** Delay before retry `index` (0-based): the server's Retry-After when it sends one,
- *  else pi-ai's backoff, 0.5 s doubling to at most 8 s, less up to 25% jitter. A
- *  requested wait above `maxDelayMs` (pi's `maxRetryDelayMs`, 60 s by default, 0 for
- *  no cap) returns undefined: fail now and let the caller decide, as pi-ai does. */
-export function retryDelayMs(
-	headers: Headers | undefined,
-	index: number,
-	maxDelayMs = 60_000,
-	random = Math.random,
-): number | undefined {
-	const afterMs = Number.parseFloat(headers?.get("retry-after-ms") ?? "");
-	const after = headers?.get("retry-after");
-	const requested = Number.isFinite(afterMs)
-		? afterMs
-		: after
-			? Number.isNaN(Number.parseFloat(after))
-				? Date.parse(after) - Date.now()
-				: Number.parseFloat(after) * 1000
-			: undefined;
-	if (requested !== undefined && Number.isFinite(requested)) {
-		return maxDelayMs > 0 && requested > maxDelayMs ? undefined : Math.max(0, requested);
-	}
-	return Math.min(0.5 * 2 ** index, 8) * 1000 * (1 - random() * 0.25);
-}
-
-function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-	return new Promise((resolve, reject) => {
-		if (signal?.aborted) return reject(new Error("Request aborted"));
-		const onAbort = () => {
-			clearTimeout(timer);
-			reject(new Error("Request aborted"));
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
-class HttpError extends Error {
-	readonly status: number | undefined;
-	readonly headers: Headers | undefined;
-	constructor(message: string, status: number | undefined, headers?: Headers) {
-		super(message);
-		this.status = status;
-		this.headers = headers;
-	}
-}
-
-// ---------------------------------------------------------------- classify
 
 /** A classifier for one provider. `label` names the service in errors, so a Vertex
  *  failure does not read as the Gemini API's. */
@@ -313,43 +216,10 @@ export const makeClassify =
 			const url = `${model.baseUrl.replace(/\/+$/, "")}/decisions`;
 			let payload: unknown = wireRequest(model.id, context);
 			payload = (await options?.onPayload?.(payload, model)) ?? payload;
-			const extra = Object.fromEntries(
-				Object.entries(options?.headers ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"),
-			);
-			const maxRetries = options?.maxRetries ?? 2;
-			let body: unknown;
-			for (let attempt = 0; ; attempt++) {
-				try {
-					// Per attempt: a fresh timeout, and auth headers google-auth-library may have refreshed.
-					const auth = await authHeaders(url, options?.apiKey);
-					const timeout = options?.timeoutMs !== undefined ? AbortSignal.timeout(options.timeoutMs) : undefined;
-					const signal =
-						options?.signal && timeout ? AbortSignal.any([options.signal, timeout]) : (options?.signal ?? timeout);
-					const response = await (options?.fetch ?? fetch)(url, {
-						method: "POST",
-						headers: { "content-type": "application/json", ...extra, ...auth },
-						body: JSON.stringify(payload),
-						signal,
-					}).catch((error: unknown) => {
-						if (options?.signal?.aborted) throw error;
-						throw new HttpError(`${label} request failed: ${error instanceof Error ? error.message : error}`, undefined);
-					});
-					await options?.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
-					const text = await response.text();
-					try {
-						body = JSON.parse(text);
-					} catch {
-						body = undefined;
-					}
-					if (!response.ok) throw new HttpError(errorText(response.status, body, label), response.status, response.headers);
-					break;
-				} catch (error) {
-					if (!(error instanceof HttpError) || !isRetryable(error.status) || attempt >= maxRetries) throw error;
-					const delay = retryDelayMs(error.headers, attempt, options?.maxRetryDelayMs);
-					if (delay === undefined) throw error;
-					await sleep(delay, options?.signal);
-				}
-			}
+			const body = await postJson(url, payload, authHeaders, label, {
+				...options,
+				onResponse: (response) => options?.onResponse?.(response, model),
+			});
 			// Set before parsing answers: a request with malformed answers was still billed.
 			const price = model.provider === VERTEX_PROVIDER ? VERTEX_INPUT_PRICE_PER_M : INPUT_PRICE_PER_M;
 			const usage = parseUsage((body as { usage?: unknown } | undefined)?.usage, price);

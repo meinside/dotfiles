@@ -3,8 +3,7 @@
 # Verify this config directory, as documented in README.md. The checks live in
 # tests/ and run on node's built-in test runner; each file's header says what it
 # pins and why. Machine-specific differences (which models, which language
-# servers) arrive as notes or skips; only drift, an unresolvable tier, a leak, a
-# server that cannot exec or a guard regression fails. Node runs the TypeScript
+# servers) arrive as notes or skips; anything else fails. Node runs the TypeScript
 # directly, so there is nothing to build and nothing to install.
 #
 # Usage: ./check.sh [-v]     # -v prints diffs for drifting vendored files

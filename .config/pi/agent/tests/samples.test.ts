@@ -11,8 +11,9 @@ import { agentModels, leaves, type ModelsConfig, modelEntries, readJson, readTex
 
 const PLACEHOLDER = /^<<<.*>>>$/;
 const SECRET_KEY = /(key|token|secret|password|credential)$/i;
-/** Written by pi itself: the last changelog shown, for pi and per extension package. */
-const PI_WRITTEN_KEYS = ["lastChangelogVersion", "extensionChangelogVersions"];
+/** Written by pi itself: the last changelog shown (pi, each extension package) and
+ *  one-time intros already shown. */
+const PI_WRITTEN_KEYS = ["lastChangelogVersion", "extensionChangelogVersions", "radiusIntroShown"];
 const RUNTIME_KEYS = [...PI_WRITTEN_KEYS, "defaultThinkingLevel"];
 const SAMPLES = ["models.json", "settings.json", "auth.json", "mcp.json", "claude-bridge.json"];
 

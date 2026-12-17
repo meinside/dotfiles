@@ -1,8 +1,7 @@
 /**
  * pi-telegram as guard.ts and prompt-notify.ts see it through extensions/lib/telegram.ts:
  * records what was sent and edited, and taps a sent button the way the paired user's
- * phone would. `failure` is the reason every send fails with; target-unavailable is
- * every case where this pi has no Telegram chat to send to.
+ * phone would. `failure` is the reason every send fails with.
  */
 
 import type {

@@ -1,8 +1,8 @@
 /**
  * guard.ts - narrow safety gate for the built-in tools
  *
- * pi has no tool permission system by design (docs/security.md, "No Built-in
- * Sandbox") and its answer for risky work is to isolate the process, which is no
+ * pi has no tool permission system by design (docs/security.md, "Choose how to run
+ * Pi") and its answer for risky work is to isolate the process, which is no
  * use for a config that edits the home directory. So this blocks writes to
  * credential files, blocks the file-reading tools from returning their contents,
  * confirms machine-changing or irreversible commands and MCP calls their server
@@ -36,16 +36,15 @@ import {
  * exactly or as a directory prefix, so `~/.ssh` also covers `~/.ssh/id_ed25519`.
  *
  * Whole directories rather than single files wherever a vendor keeps adding
- * state: `~/.aws` was two files until `sso/cache` and `cli/cache` turned up
- * holding live tokens, and prefix matching covers whatever the next CLI version
- * writes there. Claude's `settings.json` is here because its hooks run commands.
+ * state (`~/.aws` grows token caches), so prefix matching covers whatever the next
+ * CLI version writes there. Claude's `settings.json` is here because its hooks run commands.
  * `~/.custom_env` is the untracked file every shell sources, so a write there
  * would land a value in every later process.
  *
  * Agent-dir entries are listed once, under `~/.config/pi/agent`; `withPiTwin` adds
  * the `~/.pi/agent` spelling, since `~/.pi` is a symlink to `~/.config/pi` and a path
- * arrives in whichever form the caller typed. sandbox.test.ts reads both lists, so
- * a file added here must also be added to sandbox.json's deny lists.
+ * arrives in whichever form the caller typed. sandbox.test.ts reads both lists, so an
+ * agent-dir file added here must also go into sandbox.json's deny lists.
  */
 export const PROTECTED_PATHS = withPiTwin([
 	"~/.aws",

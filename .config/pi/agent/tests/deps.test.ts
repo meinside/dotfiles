@@ -1,4 +1,6 @@
 /**
+ * OS binaries this config needs, as real go/no-go checks rather than notes.
+ *
  * pi-sandbox needs OS-level helpers to actually enforce sandbox.json: without
  * them the extension either fails to initialize (ripgrep on both platforms,
  * bubblewrap/socat on Linux) or silently can't create the namespaces it needs
@@ -16,6 +18,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { resolveCommand } from "./lib.ts";
+
+test("git is installed (git-checkpoint.ts and statusline.ts shell out to it)", () => {
+	// Without it checkpointing silently no-ops and the footer's branch segment goes blank.
+	assert.ok(resolveCommand("git"), "git not found on PATH");
+});
 
 test("ripgrep is installed (pi-sandbox requires it on both macOS and Linux)", () => {
 	assert.ok(resolveCommand("rg"), "ripgrep (rg) not found on PATH; pi-sandbox fails to initialize without it");

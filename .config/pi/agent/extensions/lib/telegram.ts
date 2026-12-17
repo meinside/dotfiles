@@ -1,5 +1,5 @@
-// pi-telegram's public delivery and update-handler APIs, for extensions that tell the
-// user on Telegram that pi is waiting for them. Not an extension itself: pi only loads
+// pi-telegram's public delivery and update-handler APIs, for extensions that notify the
+// user on Telegram or check for a Telegram turn. Not an extension itself: pi only loads
 // `index.ts` from a subdirectory, and this directory has none.
 //
 // pi-telegram is optional. Not installed, installed but not loaded, not connected, a

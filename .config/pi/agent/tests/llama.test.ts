@@ -228,7 +228,7 @@ test("enabledModels reaches the llama.cpp models", async (t) => {
 });
 
 /**
- * pi's own defaults, from `dist/core/settings-manager.js` (`getCompactionSettings`).
+ * pi's own defaults, from `dist/core/settings-defaults.js`.
  * Duplicated rather than imported because they are read through a class that needs a
  * loaded settings file; `settings.json` overrides them when it carries the keys.
  */

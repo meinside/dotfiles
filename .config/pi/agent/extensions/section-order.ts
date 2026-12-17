@@ -18,7 +18,17 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** pi's built-in sections. They never live in `systemPromptOptions.sections`. */
-const BUILTIN = new Set(["preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd"]);
+const BUILTIN = new Set([
+	"preamble",
+	"tools",
+	"rules",
+	"docs",
+	"addendum",
+	"project_context",
+	"skills",
+	"model",
+	"cwd",
+]);
 
 type Message = { role: string; sections?: Record<string, string | null> };
 

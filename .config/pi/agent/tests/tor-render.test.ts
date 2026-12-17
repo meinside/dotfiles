@@ -1,8 +1,6 @@
 /**
- * `extensions/tor-render.ts`: what can be tested without starting tor or a browser.
- * Discovery and the registration gate, tor's command line, reading its log, and the
- * browser's profile and environment, and the navigation retry. The page itself is read by `magpi-render.ts`,
- * tested in `magpi-render.test.ts`.
+ * `extensions/tor-render.ts`: what can be tested without starting tor or a browser. The
+ * page itself is read by `magpi-render.ts`, tested in `magpi-render.test.ts`.
  *
  * No tor is started and no network is touched: the agent's bash sandbox blocks tor's
  * connections, so a bootstrap could not run here anyway.
@@ -112,7 +110,7 @@ test("tor reads the app's defaults and no torrc, picks its own port, and dies wi
 });
 
 test("tor's log gives the port, the progress and a locked data directory, read from real lines", () => {
-	// Lines as the app's tor 0.4.9 prints them, captured on this machine.
+	// Real lines from the app's tor.
 	assert.deepEqual(parseTorLine("Dec 04 13:20:18.000 [notice] Socks listener listening on port 64595."), { kind: "socks", port: 64595 });
 	assert.deepEqual(parseTorLine("Dec 04 13:20:47.000 [notice] Bootstrapped 100% (done): Done"), {
 		kind: "progress",

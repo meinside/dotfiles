@@ -22,13 +22,13 @@ ledger have no such option and stay.
 | `auth.json` | `.sample` template | Credentials. Never commit the real file. The sample is a template, not a mirror |
 | `models-store.json` | no | Generated model catalog cache. Do not edit or commit; `check.sh` reads it to cross-check prices |
 | `pi-lsp.json` | yes | Language server routes ([notes](#language-servers-pi-lsp)) |
-| `magpi.json` | yes | MagPi config: 100 MB cache budget, `allowPrivateNetwork: false` |
+| `magpi.json` | yes | MagPi config (cache budget, private-network guard) |
 | `magpi-render.json` | no | Optional `extensions/magpi-render.ts` overrides: `enabled`, `browserBinary`, `renderHosts`, `learnHosts`, `sameSiteOnlyHosts`, `maxWaitMs`. Absent means defaults, which is the state here ([notes](#magpi-renderer)) |
-| `mcp.json` | `.sample` mirror | Servers for pi's built-in MCP client, reached from `codemode` scripts. Tokens go in as `${VAR}` from `~/.custom_env`, never literally: unlike `auth.json` the file is readable by the agent (`samples.test.ts` enforces it) |
+| `mcp.json` | `.sample` mirror | Servers for pi's built-in MCP client, reached from `codemode` scripts. Tokens go in as `${VAR}` from `~/.custom_env`, never literally: unlike `auth.json` the file is readable by the agent (`samples.test.ts` fails on a literal value) |
 | `mcp-auth.json` | no | Built-in MCP OAuth tokens, written by `/mcp login`. Write- and read-blocked like `auth.json` |
 | `telegram.json` | no | `@llblab/pi-telegram` config, written by `/telegram-setup`. The bot token should be the `$TELEGRAM_BOT_TOKEN` reference, not the value ([setup](#new-machine-setup)); write- and read-blocked like `auth.json` either way |
 | `sandbox.json` | yes | `pi-sandbox` policy ([notes](#sandbox-extension)). Mutated live by `/sandbox-allow ... for all projects`, so tracking turns that prompt into a `git diff` |
-| `quota-rotate.json` | `.sample` mirror | `pi-quota-rotate`'s fallback chain of `provider/modelId` entries, plus `maxRotationsPerRun`. Real file is local; `quota-rotate.test.ts` checks that it and the sample still resolve |
+| `quota-rotate.json` | `.sample` template | `pi-quota-rotate`'s fallback chain of `provider/modelId` entries and rotation options. Real file is local; `quota-rotate.test.ts` checks that it and the sample still resolve |
 | `~/.local/state/pi/quota-rotate/` | no | `pi-quota-rotate`'s rotation state, moved by `QUOTA_ROTATE_DIR` in `settings.json`'s `env` |
 | `magpi-cache` | no | Symlink to `~/.cache/pi/magpi-cache`, MagPi's fetch cache, whose path is hardcoded. Made by hand ([setup](#new-machine-setup)); without it MagPi creates a real directory here |
 | `../cost-tracker/` | no | Cost ledger, one JSONL per day under `YYYY/MM/`. Outside this directory: `~/.pi/cost-tracker` through the symlink. Entries from the Bedrock era contain ARNs |
@@ -46,12 +46,14 @@ ledger have no such option and stay.
 | `extensions/git-checkpoint.ts` | yes | Vendored upstream example: per-turn git stash checkpoints for `/fork` |
 | `extensions/statusline.ts` | yes | Claude Code style footer ([notes](#statusline-extension)) |
 | `extensions/claude-usage.ts` | yes | Claude plan usage (`5h`, `7d`, and the active model's weekly window) with reset times, at the end of the statusline ([notes](#statusline-extension)) |
-| `extensions/compaction-summary.ts` | yes | Gives the compaction summary room without shrinking the context window ([notes](#compaction-extensions)) |
-| `compaction-summary.json` | no | Optional `extensions/compaction-summary.ts` overrides: `reserveTokens`, `summarizerModel`, `triggerRatio`. Absent means defaults; a Bedrock id belongs here, not in the tracked extension |
+| `extensions/compaction-trigger.ts` | yes | Starts compaction earlier on large context windows ([notes](#compaction-trigger)) |
+| `compaction-trigger.json` | no | Optional `extensions/compaction-trigger.ts` override: `triggerRatio`. Absent means defaults |
 | `extensions/magpi-render.ts` | yes | Reads JavaScript-rendered pages through Firefox over WebDriver BiDi, and takes over MagPi's `webpage` handler to do so inside `magpi_fetch` ([notes](#magpi-renderer)) |
 | `extensions/tor-render.ts` | yes | `tor_fetch`: reads a page through the installed Tor Browser over Tor, `.onion` included ([notes](#tor-renderer)) |
 | `extensions/section-order.ts` | yes | Workaround for pi-claude-bridge's "prompt-capture: no capture" turn failure after `/reload`: keeps custom prompt sections in transcript order. Remove once the bridge fixes it; `check.sh` fails when it does (reason in the file) |
-| `extensions/google-decisions.ts` | yes | Gemini decision models as classifiers on the credentials pi already has (Google's Decisions API, which pi does not speak): `google-decisions` on the `google` API key, `google-vertex-decisions` on the `google-vertex` settings, whose location must be `global`, `us` or `eu`. Remove once pi supports them itself; it stops registering and warns, and `check.sh` fails, when it does (reason in the file) |
+| `extensions/google-decisions.ts` | yes | Gemini decision models for `models.classify()`: `google-decisions` on the `google` key, `google-vertex-decisions` on the `google-vertex` settings. Remove once pi supports them; it warns and `check.sh` fails when it does (steps in the file) |
+| `extensions/google-images.ts` | yes | Gemini image models for `models.generateImages()`: `google-vertex-images` on the `google-vertex` settings. Remove once pi supports them; it warns and `check.sh` fails when it does (steps in the file) |
+| `extensions/lib/google.ts` | yes | Shared by the two above: Vertex settings and tokens, retry. Not loaded as an extension |
 | `extensions/magpi-handlers.ts` | yes | Local MagPi fetch handlers: reddit, Discourse, naver blog ([notes](#magpi-handlers)) |
 | `AGENTS.md` | yes | [Global instructions](#global-instructions-agentsmd) for every session and subagent |
 | `agents/*.md` | yes | Subagent definitions |
@@ -86,7 +88,7 @@ pi ships no built-in sub-agents, so tiered model usage comes from the upstream
 
 - **Upstream repo:** <https://github.com/earendil-works/pi>
 - **Upstream path:** `packages/coding-agent/examples/extensions/subagent/`
-- **Local copy of upstream:** resolved by `tests/lib.ts`'s `piPackageDir()` — `brew --prefix pi-coding-agent`, else the real path of the `pi` binary on `PATH` (npm installs), else that binary's managed-install release (`pi.dev/install.sh`)
+- **Local copy of upstream:** resolved by `piPackageDir()` in `tests/lib.ts`; `./check.sh` prints it
 - **Vendored from:** pi 1.10.0
 
 Each delegation spawns a separate `pi` process with its own context window. Agents
@@ -94,15 +96,15 @@ come from `agents/*.md`.
 
 ### Agents
 
-| Agent | `model:` | Upstream model | Tools | Role |
-|-------|----------|----------------|-------|------|
-| `scout` | `tier:fast:low` | `claude-haiku-4-5` | read, grep, find, ls, bash | Fast recon, returns compressed context |
-| `planner` | `tier:strong:high` | `claude-sonnet-4-5` | read, grep, find, ls | Implementation plan, makes no changes |
-| `reviewer` | `tier:strong:high` | `claude-sonnet-4-5` | read, grep, find, ls, bash | Code review, read-only bash |
-| `worker` | `tier:mid:medium` | `claude-sonnet-4-5` | all | The actual implementation |
+| Agent | `model:` | Tools | Role |
+|-------|----------|-------|------|
+| `scout` | `tier:fast:low` | read, grep, find, ls, bash | Fast recon, returns compressed context |
+| `planner` | `tier:strong:high` | read, grep, find, ls | Implementation plan, makes no changes |
+| `reviewer` | `tier:strong:high` | read, grep, find, ls, bash | Code review, read-only bash |
+| `worker` | `tier:mid:medium` | all | The actual implementation |
 
-The `model:` line is the only local edit in these files; the `Upstream model`
-column is what to re-apply after an upstream update.
+The `model:` line is the only local edit in these files; re-apply this column after
+copying upstream's.
 
 Every agent must pin a tier **and** a thinking level:
 
@@ -124,8 +126,8 @@ less rework.
 | `/scout-and-plan <task>` | scout → planner (no implementation) |
 | `/implement-and-review <task>` | worker → reviewer → worker |
 
-Ad-hoc delegation works too (`Run 2 scouts in parallel: ...`; max 8 tasks, 4
-concurrent, `Ctrl+O` expands output and per-step cost).
+Ad-hoc delegation works too (`Run 2 scouts in parallel: ...`; `Ctrl+O` expands output
+and per-step cost).
 
 ### Updating the vendored files
 
@@ -155,15 +157,13 @@ cp $U/subagent/agents/*.md $C/agents/     # then re-apply the tiers from the
 ## Guard extension
 
 pi has no tool permission system: built-in tools run with the permissions of the pi
-process. `extensions/guard.ts` is the narrow middle ground — patterns live in the file:
+process. `extensions/guard.ts` is the narrow middle ground:
 
-- **Blocked, never confirmed (writes):** `~/.ssh`, `~/.gnupg`, `~/.aws`,
-  `~/.config/gcloud`, `~/.config/rclone`, `~/.netrc`, `~/.npmrc`,
-  `~/.ollama/id_ed25519`, `~/.custom_env`, `auth.json`, `mcp-auth.json`,
-  `telegram.json`, Claude's `settings.json`.
-- **Also unreadable** through `read`/`grep`: most of the above plus transcript stores
-  (`sessions/`, `history.jsonl`, shell histories). `~/.aws/config` and Claude's
-  `settings.json` stay readable; transcripts are read-blocked but not write-blocked.
+- **Blocked, never confirmed (writes):** credential files and directories, the agent
+  dir's secrets (`auth.json` and friends) and Claude's `settings.json`
+  (`PROTECTED_PATHS`).
+- **Also unreadable** through `read`/`grep`: most of those plus transcript stores
+  (`SECRET_PATHS`).
 - **Ask once:** package managers, irreversible git/filesystem operations. Read-only and
   reversible forms are excluded.
 - **Ask once, MCP:** every `mcp__*` call, `codemode` scripts included, unless its
@@ -235,7 +235,7 @@ node .../@carderne/sandbox-runtime/dist/cli.js -s <that file> -c '<command>'
 ```
 
 `tests/sandbox.test.ts` pins the committed JSON, not the live effect;
-`tests/sandbox-deps.test.ts` checks the OS helpers (`rg`; `bwrap`/`socat` on Linux).
+`tests/deps.test.ts` checks the OS helpers (`git`, `rg`; `bwrap`/`socat` on Linux).
 
 ### Troubleshooting: `apply-seccomp: ... nested userns ... CAP_SYS_ADMIN` on Ubuntu 24.04+
 
@@ -253,8 +253,9 @@ sudo sed -i 's/flags=(attach_disconnected, mediate_deleted)/flags=(attach_discon
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 
 # revert:
+sudo sed -i 's/, complain)/)/' /etc/apparmor.d/bwrap-userns-restrict
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 sudo aa-enforce bwrap unpriv_bwrap unprivileged_userns
-sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
 ```
 
 A scoped override that keeps the profiles enforcing does not work: the blanket `audit deny
@@ -282,25 +283,13 @@ selected. It reads the rate-limit headers of each response and fetches nothing, 
 numbers are as of the last response from any pi session; a window past its reset reads
 `0%`.
 
-## Compaction extensions
+## Compaction trigger
 
-pi sizes a compaction summary as `min(0.8 * compaction.reserveTokens, model.maxTokens)`
-and starts compacting at `contextWindow - reserveTokens`. One number for both means a 1 M
-window cannot have a workable summary budget: at the default 16,384 the budget is 13,107.
-
-`extensions/compaction-summary.ts` answers `session_before_compact` by calling pi's own
-`generateSummaryWithUsage()` with a larger reserve for that one call — same prompt, same
-retry policy, only the budget differs — so **`settings.json` keeps the default 16,384 and
-every model keeps its native context window**. It steps aside (pi's own compaction runs)
-when the model's `maxTokens` already binds, when the summary is empty, and on any error.
-On `claude-bridge` models it takes no part: pi-claude-bridge compacts those itself, at
-pi's default budget (`BRIDGE_API` in the source says why).
-
-- **Tune it in the `CONFIG` block at the top of the file**, which carries the measurement
-  behind each value. `compaction-summary.json` overrides `reserveTokens`,
-  `summarizerModel` and `triggerRatio` per machine.
-- **`CONFIG.triggerRatio` (0.92) caps how full the window may get**, since pi's trigger
-  is a fixed margin. Only windows above 204,800 are affected; `1` leaves the trigger to pi.
+pi starts compacting at a fixed margin below the window (`compaction.reserveTokens`),
+which on a 1 M window is under one turn. `extensions/compaction-trigger.ts` adds a ratio
+ceiling (`CONFIG.triggerRatio`) and compacts at whichever comes first, so
+`settings.json` and every model's window stay untouched. Why, and the numbers: the
+file's header and `CONFIG`.
 
 ## MagPi handlers
 
@@ -309,12 +298,10 @@ beside it. How each one works and the criteria for a new one are in its header.
 
 | Handler | Fixes |
 |---------|-------|
-| `reddit` (shadows the built-in) | MagPi turns the login page into a 20-byte document and reports success. Live JSON, else the Arctic Shift archive, else an error |
-| `discourse` | MagPi reads the server HTML: 18 of 169 posts, silently. `/t/<id>.json?print=true` reads the whole stream |
-| `naver-blog` | The desktop page wraps the post in an iframe, so readability returns 0 bytes. Reads the mobile host |
+| `reddit` (shadows the built-in) | A login wall reported as success. Live JSON, else the Arctic Shift archive, else an error |
+| `discourse` | Long threads silently truncated. Reads `/t/<id>.json` |
+| `naver-blog` | The post sits in an iframe, so readability returns nothing. Reads the mobile host |
 
-- **Discourse is detected by URL shape, not a host list**, so a forum on an unusual host
-  (`someforum.example/t/12345`) falls back to MagPi's default handler.
 - **No `sandbox.json` entry**: these run in-process, and `pi-sandbox` only replaces the
   `bash` tool. Which is why `curl` to the archive host is blocked while the handler's own
   request is not.
@@ -327,8 +314,8 @@ beside it. How each one works and the criteria for a new one are in its header.
 `extensions/magpi-render.ts` reads pages whose content only exists after JavaScript
 runs: it registers the `magpi_fetch_rendered` tool and `/magpi-render <url>`, drives the
 installed Firefox over WebDriver BiDi, and returns markdown. Every tunable is in one
-`TUNING` block at the top of the file, each with the measurement that set it — change
-values there, not here.
+`TUNING` block at the top of the file, with why each value is what it is — change values
+there, not here.
 
 Config is `magpi-render.json` (absent means defaults):
 
@@ -347,7 +334,7 @@ Config is `magpi-render.json` (absent means defaults):
   costs prompt tokens. Discovery tries `browserBinary`, absolute paths, then `PATH`; a
   browser installed later needs a `/reload`.
 - **A throwaway profile per render**, so the real Firefox profile is never touched.
-- **4–15 s per page** against 0.3 s for a handler, and `navigator.webdriver` stays `true`,
+- **Seconds per page**, not a handler's sub-second, and `navigator.webdriver` stays `true`,
   so a site can tell this is automation. Ad and analytics hosts are failed in the
   browser, the page is scrolled so lazy content loads, and shadow DOM is read; each is a
   `TUNING` entry.
@@ -362,7 +349,7 @@ Config is `magpi-render.json` (absent means defaults):
 - **A render too empty to return** still comes back with its captures and failed requests,
   as an error, so a login wall or a CAPTCHA can be seen for what it is.
 - **`interactive: true`** opens a visible window and reads the page once the user confirms
-  in pi (up to 10 minutes), for a CAPTCHA only a person can solve. The tracker block is off
+  in pi (`TUNING.interactive.waitForUserMs`), for a CAPTCHA only a person can solve. The tracker block is off
   then, any text that holds still counts as the page, every frame with text is read, and it
   is never reported as a bot check. The pass holds for that call only, the user has to
   be at the Mac, and pi has to be in a mode with dialogs. `magpi_fetch`'s own escalation
@@ -395,7 +382,7 @@ result and the `html`, `screenshot` and `interactive` options are the same as
 - **Registered only when** `Tor Browser.app` and the `tor` inside it exist (in
   `/Applications` or `~/Applications`).
 - **No tracker block over Tor**: request interception is off, because it stalled
-  reCAPTCHA's scripts (the measurement is beside `intercept: false`).
+  reCAPTCHA's scripts (the reason is beside `intercept: false`).
 - **tor runs once per pi session**, started by the first call and stopped at
   `session_shutdown`. It reads the app's `torrc-defaults` but no torrc, so bridges are off.
   Tunables, and why each design choice was made, are in `TOR_TUNING` and the header of
@@ -425,15 +412,8 @@ providers needs no changes elsewhere. `./check.sh` prints the current mapping.
 
 Claude subscription through `pi-claude-bridge` (current) — the bridge registers the
 `claude-bridge` provider from pi's Anthropic catalog, and `modelOverrides` names it
-(pi applies overrides to extension providers too):
-
-```json
-{ "providers": { "claude-bridge": { "modelOverrides": {
-    "claude-opus-5-5":  { "name": "tier:strong (claude-opus-5-5)" },
-    "claude-sonnet-5-5":  { "name": "tier:mid (claude-sonnet-5-5)" },
-    "claude-haiku-5-5": { "name": "tier:fast (claude-haiku-5-5)" }
-} } } }
-```
+(pi applies overrides to extension providers too); see the `claude-bridge` block in
+`models.json.sample`.
 
 The same shape works for an Anthropic API key under `"anthropic"`. Do not use it with a
 Claude login through pi's `/login`: pi then calls the API with the subscription token,
@@ -455,17 +435,15 @@ Local-only machine:
 
 ### Pricing
 
-Applies to entries that carry their own `cost`, which today is none of the tiers:
-`pi-claude-bridge` registers its models at zero cost, since the plan, not tokens, is
-what is paid. For Bedrock entries, when present:
+Applies to `amazon-bedrock` entries (`pi-claude-bridge` registers its models at zero
+cost, since the plan, not tokens, is what is paid):
 
 `cost` is **USD per 1M tokens**, `cacheWrite` the 5-minute cache write price,
 `cacheRead` the cache hit price. Basis: the AWS Bedrock pricing page for **us-east-1,
 on-demand** — an application inference profile hides which region it resolves to, so the
-file needs one fixed basis. `us.`/`global.` profiles match us-east-1; `eu.`/`au.` run
-~10% higher and are not chased.
+file needs one fixed basis.
 
-Update whenever a tier points at a new model: these drive the footer's cost readout, so a
+Update whenever a Bedrock entry points at a new model: these drive the footer's cost readout, so a
 stale value is silently wrong rather than broken. `check.sh` cross-checks against
 `models-store.json` and reports differences without failing.
 
@@ -498,8 +476,9 @@ A wrong token behaves differently depending on where it is used:
 | `enabledModels` / `--models` | Warns `Invalid thinking level "typo"`, then matches the `tier` prefix and scopes the wrong model |
 | `defaultModel` | Silently ignored — looked up as an exact id, so **a tier name never matches** and pi falls through to `enabledModels[0]`. Must be a raw id |
 
-`settings.json` patterns are not validated by the checks; pi warns about unmatched scope
-patterns at startup.
+`settings.json` patterns are checked only for the llama.cpp presets (`llama.test.ts`)
+and `defaultModel` (`samples.test.ts`); pi warns about other unmatched scope patterns at
+startup.
 
 ## Sample files
 
@@ -512,13 +491,13 @@ Samples are **not** required to mirror the real config: an entry present on only
 side is a note, not a failure. Treat those notes as a reminder to sync when the
 difference was not intentional.
 
-- `models.json.sample`: generated from the real file, replacing any Bedrock ARN
-  with its `<<<...>>>` placeholder, keyed on the tier name. Regenerate whenever a
-  model is added or a tier renamed. It also keeps an `amazon-bedrock` block the real
-  file does not have, as a template: its names carry no `tier:`, since a tier may
+- `models.json.sample`: the real file's shape with any Bedrock ARN as its `<<<...>>>`
+  placeholder, keyed on the tier name, plus template providers a given machine may not
+  have (`amazon-bedrock`, `ollama`). Regenerate whenever a model is added or a tier
+  renamed. The `amazon-bedrock` block is a template: its names carry no `tier:`, since a tier may
   resolve only once. To switch back, move the tier names from `claude-bridge` onto it.
 - `settings.json.sample`: the real file minus the keys pi writes itself
-  (`lastChangelogVersion`, `extensionChangelogVersions`). `defaultThinkingLevel`, which
+  (`PI_WRITTEN_KEYS` in `tests/samples.test.ts`). `defaultThinkingLevel`, which
   pi also rewrites, stays as the intended starting level and is not compared. `defaultProvider` and `defaultModel` are placeholders and only
   work as a pair; `defaultModel` must be a raw id, **not** a tier. `check.sh` fails
   a half-filled pair.
@@ -539,7 +518,7 @@ process, and a package runs with full system access.
 | `pi-claude-bridge` | The `claude-bridge` provider: Claude models through Claude Code (Agent SDK), so turns draw on the Claude subscription. Authenticates with Claude Code's own login (`claude`), not pi's `/login`. Every agent tier points here |
 | `@narumitw/pi-retry` | Marks empty-detail and stalled provider streams retryable, hands them to pi's backoff |
 | `pi-ask-user` | `ask_user` tool with a structured form, plus an `ask-user` skill. Needs a UI, so subagents do not get it |
-| `pi-env` | Exports `settings.json`'s `env` block into the process environment. That is the only route by which `PI_RETRY_STALL_TIMEOUT_MS` reaches `@narumitw/pi-retry`, which reads it from the environment and not from settings |
+| `pi-env` | Exports `settings.json`'s `env` block into the process environment, the only way `PI_RETRY_STALL_TIMEOUT_MS` and `QUOTA_ROTATE_DIR` reach packages that read the environment, not settings |
 | `pi-magpi` | `magpi_fetch` / `magpi_search` / `magpi_cached`: pages as markdown behind a 24 h cache, official-API handlers for the big registries. SSRF-guarded. Its reddit handler is replaced locally, and Discourse/naver get their own ([notes](#magpi-handlers)) |
 | `pi-rewind` | Per-tool-call snapshots, restored through `/rewind` or `Esc Esc`. Complements `extensions/git-checkpoint.ts`, which stashes once per turn for `/fork` |
 | `pi-sandbox` | OS-level sandboxing ([notes](#sandbox-extension)) |
@@ -548,7 +527,7 @@ The bar is small, dependency-free, auditable code. `pi-sandbox` is a **documente
 exception** (prebuilt native binaries, large dependency chain) kept for capability, and
 so is `pi-claude-bridge` (bundles Anthropic's Agent SDK and its `claude` binary).
 MCP needs no package: pi's built-in client reads `mcp.json`, so an MCP bridge such as
-`pi-mcporter` would only duplicate it. `pi-smart-fetch` is rejected on the same criteria.
+`pi-mcporter` would only duplicate it.
 
 - **After `pi update` changes `@llblab/pi-telegram`, quit and restart every running pi**;
   whether `/reload` suffices is unverified. A process started on the old version keeps
@@ -630,8 +609,6 @@ What lives on pi's side instead:
   accepts only `low`/`high`/`xhigh` (and `off`) and calls `raise_exception` otherwise
   (HTTP 500), so every level the map offers must land on one of them. Derive the map from
   the model's own template rather than copying this one.
-- **`contextWindow` in `models.json` must match `c` in `models.ini`**, or pi computes its
-  compaction threshold against a window the server does not have.
 - **`enabledModels` names the tiers** (`tier:local-coder`, `tier:local-strong`), not
   `llama.cpp/**`: the glob also takes in whatever the router finds in the Hugging Face
   cache, embedding models included, which then show up in `/model` and `Ctrl+P`. A new
@@ -641,20 +618,15 @@ What lives on pi's side instead:
 - **`pi update --models` does not refresh this catalog**: it loads no extensions, and the
   llama.cpp provider is one. Open `/llama` in a session with the router running instead;
   a preset missing from `/model` usually means the cached catalog predates it.
-- **The port is pinned to 9931**, keeping 8080 free. pi prefers the URL stored by
-  `/login` over `$LLAMA_BASE_URL`, so changing it means re-running `/login llama.cpp`.
+- **Changing the router's port means re-running `/login llama.cpp`**: pi prefers the URL
+  stored by `/login` over `$LLAMA_BASE_URL`.
 - **The API key belongs in `$LLAMA_API_KEY`** (`~/.custom_env`, untracked), read by both
   llama-server and pi. Without one the router leaves CORS open to every origin.
 - **Downloads bypass `/llama`'s progress bar** when the preset carries `hf-repo`; the
   status stays `loading`. Watch `~/.cache/huggingface/hub/`. Preset-sourced models report
   `can_remove: false`, so deleting one means removing that directory by hand.
-- **The presets are shared config; serving them is not.** A preset travels to machines
-  that will never serve it — harmless, and the `enabledModels` check skips with a reason
-  where `auth.json` names no `llama.cpp` provider.
 
-`tests/llama.test.ts` covers what is static: no secret or path in either ini, every preset
-has a model source, every `modelOverrides` key matches a preset section, and
-`enabledModels` actually reaches the models.
+`tests/llama.test.ts` pins the cross-file invariants (its header lists them).
 
 ## New machine setup
 

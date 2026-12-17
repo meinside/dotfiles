@@ -71,8 +71,7 @@ const CREDENTIAL_PATHS = [
 ];
 
 /** `~/.pi/cost-tracker` is a sibling of the agent directory, not a path under
- * it, so it needs its own allow entries; this is the EPERM regression found
- * while writing this policy (see README.md, Sandbox extension). Both sides of
+ * it, so it needs its own allow entries. Both sides of
  * the `~/.pi -> .config/pi` symlink are listed since a still-missing target
  * directory can defeat canonicalization depending on which layer resolves it. */
 const COST_TRACKER_PATHS = ["~/.pi/cost-tracker", "~/.config/pi/cost-tracker"];
@@ -116,7 +115,7 @@ function wildcardCoversLiteral(literal: string, wildcards: string[]): boolean {
 test("sandbox.json is valid JSON with the documented top-level shape", () => {
 	assert.notEqual(config, undefined, "sandbox.json missing or not valid JSON");
 	assert.equal(config?.enabled, true);
-	assert.equal(config?.allowBrowserProcess, false, "no browser workflow here; see README.md");
+	assert.equal(config?.allowBrowserProcess, false, "extensions launch browsers outside the bash boundary; see README.md, Sandbox extension");
 });
 
 test("denyWrite is exactly the generic secret globs, the credential paths and the read-only data", () => {
