@@ -26,6 +26,18 @@ belongs in that project's own `README.md` or `AGENTS.md`.
 
 - A fetched page that comes back suspiciously empty or all boilerplate — a few bytes, a login/consent/bot-check wall, navigation with no article — is a failure, not the answer: say so instead of reasoning from it, never let it stand as a cached success, and name which source did answer. When one site fails that way twice, propose a durable fix instead of working around it again.
 
+## Decision models
+
+- For bulk typed judgments — many items sorted, gated or scored against fixed criteria —
+  check `models.getAvailableOfType("classifier")` in codemode; listing calls no model.
+  A single judgment, or one that needs an explanation, you make yourself.
+- If any are listed, propose once per task, before running: which model, how many items,
+  estimated cost. Prefer a free remote one (`cost.input` 0); a local `llama-cpp-classify`
+  entry loads a large model, so only on request. Do not hardcode ids: free entries come
+  and go.
+- If none are listed, do the work yourself without raising it.
+- Spot-check a few answers against the criteria before relying on the rest.
+
 ## Writing docs and comments
 
 - A README answers what something is, where it lives and where to change it. The
