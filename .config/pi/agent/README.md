@@ -51,6 +51,7 @@ ledger have no such option and stay.
 | `extensions/magpi-render.ts` | yes | Reads JavaScript-rendered pages through Firefox over WebDriver BiDi, and takes over MagPi's `webpage` handler to do so inside `magpi_fetch` ([notes](#magpi-renderer)) |
 | `extensions/tor-render.ts` | yes | `tor_fetch`: reads a page through the installed Tor Browser over Tor, `.onion` included ([notes](#tor-renderer)) |
 | `extensions/section-order.ts` | yes | Workaround for pi-claude-bridge's "prompt-capture: no capture" turn failure after `/reload`: keeps custom prompt sections in transcript order. Remove once the bridge fixes it; `check.sh` fails when it does (reason in the file) |
+| `extensions/google-decisions.ts` | yes | Gemini decision models as classifiers on the credentials pi already has (Google's Decisions API, which pi does not speak): `google-decisions` on the `google` API key, `google-vertex-decisions` on the `google-vertex` settings, whose location must be `global`, `us` or `eu`. Remove once pi supports them itself; it stops registering and warns, and `check.sh` fails, when it does (reason in the file) |
 | `extensions/magpi-handlers.ts` | yes | Local MagPi fetch handlers: reddit, Discourse, naver blog ([notes](#magpi-handlers)) |
 | `AGENTS.md` | yes | [Global instructions](#global-instructions-agentsmd) for every session and subagent |
 | `agents/*.md` | yes | Subagent definitions |
