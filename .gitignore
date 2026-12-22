@@ -1,6 +1,6 @@
 # ~/.gitignore
 #
-# last update: 2026.11.12.
+# last update: 2026.12.22.
 
 # unnecessary binary files
 *.a
@@ -167,6 +167,7 @@ xcuserdata
 .claude/
 .claude.json
 .codeium/
+.codex/
 .conda/
 .cortex-debug
 .cpan/
