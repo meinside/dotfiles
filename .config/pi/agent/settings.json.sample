@@ -10,6 +10,7 @@
     "tier:fable",
     "google/gemini-3*",
     "google/gemini-4*",
+    "google/gemini-helium*",
     "google-vertex/gemini-3*",
     "google-vertex/gemini-4*",
     "tier:local-coder",

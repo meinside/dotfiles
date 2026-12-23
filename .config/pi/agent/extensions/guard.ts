@@ -19,6 +19,7 @@
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ToolAnnotations } from "@earendil-works/pi-coding-agent";
 import {
 	claimPrompt,
@@ -145,10 +146,20 @@ function withPiTwin(paths: string[]): string[] {
 	return paths.flatMap((path) => (path.startsWith("~/.config/pi/") ? [path, path.replace("~/.config/pi/", "~/.pi/")] : [path]));
 }
 
-/** Expand a leading `~` and normalise, so comparisons are path-shape agnostic. */
+/**
+ * Expand a leading `~` or a `file://` URL, the two spellings pi's file tools accept
+ * besides a plain path, so comparisons are path-shape agnostic.
+ */
 function expand(path: string): string {
 	if (path === "~") return homedir();
 	if (path.startsWith(`~${sep}`) || path.startsWith("~/")) return resolve(homedir(), path.slice(2));
+	if (path.startsWith("file://")) {
+		try {
+			return fileURLToPath(path);
+		} catch {
+			return path; // names no local file, and pi's tools reject it too
+		}
+	}
 	return path;
 }
 

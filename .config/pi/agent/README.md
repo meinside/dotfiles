@@ -89,7 +89,6 @@ pi ships no built-in sub-agents, so tiered model usage comes from the upstream
 - **Upstream repo:** <https://github.com/earendil-works/pi>
 - **Upstream path:** `packages/coding-agent/examples/extensions/subagent/`
 - **Local copy of upstream:** resolved by `piPackageDir()` in `tests/lib.ts`; `./check.sh` prints it
-- **Vendored from:** pi 1.10.0
 
 Each delegation spawns a separate `pi` process with its own context window. Agents
 come from `agents/*.md`.
@@ -151,7 +150,7 @@ cp $U/git-checkpoint.ts $C/extensions/
 cp $U/subagent/prompts/*.md $C/prompts/
 cp $U/subagent/agents/*.md $C/agents/     # then re-apply the tiers from the
                                           # Agents table
-~/.config/pi/agent/check.sh                # then bump "Vendored from" above
+~/.config/pi/agent/check.sh
 ```
 
 ## Guard extension
@@ -627,6 +626,29 @@ What lives on pi's side instead:
   `can_remove: false`, so deleting one means removing that directory by hand.
 
 `tests/llama.test.ts` pins the cross-file invariants (its header lists them).
+
+## After an upgrade
+
+Whenever pi or one of the [packages](#packages) has a new version, check whether anything
+here has to follow. Report the findings first; edit only what the user picks.
+
+1. **Find what changed.** `install/current-version` is the running pi; the other directory
+   in `install/releases/` is the previous one. Package versions are in
+   `npm/node_modules/<name>/package.json`; their previous versions are not kept, so read
+   each changelog back to the previous pi release's date (upstream when the package ships
+   none).
+2. **Read pi's `CHANGELOG.md`** between the two versions, and `diff -r` the two releases'
+   `docs/` and `examples/`.
+3. **Compare with what is here:**
+   - settings, models, `mcp.json` and the per-package config files: renamed, removed or new
+     keys, new models for the tiers, and whether each `.sample` still matches
+   - `extensions/`: changed APIs, tool names, inputs and output formats they rely on, and
+     whether pi or a package now does the job itself, so the extension can go
+   - workarounds and limits noted in comments and in this README that no longer hold
+4. **Run `./check.sh`**, then try what it cannot reach (a provider call, a rendered page) if
+   the changelog touches it. Ask before a paid call.
+5. **Report** in three groups: must change, worth changing, nothing to do; and what was not
+   checked. Once settled, offer to delete the previous release directory: step 2 needs it.
 
 ## New machine setup
 

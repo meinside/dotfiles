@@ -38,6 +38,12 @@ belongs in that project's own `README.md` or `AGENTS.md`.
 - If none are listed, do the work yourself without raising it.
 - Spot-check a few answers against the criteria before relying on the rest.
 
+## After pi is upgraded
+
+- When pi or one of its installed packages has a new version, whether the user says so or
+  you notice it, offer the review in "After an upgrade" in `~/.config/pi/agent/README.md`,
+  and follow those steps when asked. Subagents skip this.
+
 ## Writing docs and comments
 
 - A README answers what something is, where it lives and where to change it. The

@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import * as guardModule from "../extensions/guard.ts";
 import { isPromptClaimed, type TelegramPort } from "../extensions/lib/telegram.ts";
 import { fakeTelegram } from "./fake-telegram.ts";
@@ -111,6 +112,17 @@ test("secret paths are not readable", async () => {
 		assert.equal((await call("read", path))?.block, true, `read ${path} should be blocked`);
 	}
 	assert.equal((await call("grep", "~/.gnupg"))?.block, true, "grep inside a secret dir should be blocked");
+});
+
+test("a file:// URL is guarded like the path it names", async () => {
+	const url = pathToFileURL(join(CWD, "auth.json")).href;
+	for (const toolName of ["read", "grep", "write", "edit"]) {
+		assert.equal((await call(toolName, url))?.block, true, `${toolName} ${url} should be blocked`);
+	}
+	assert.equal((await call("read", url.replace("auth.json", "%61uth.json")))?.block, true, "percent-encoding hides the name");
+	assert.equal(await call("read", pathToFileURL(join(CWD, "README.md")).href), undefined, "an ordinary file stays readable");
+	// pi rejects a URL it cannot turn into a path; the guard must not throw first
+	assert.equal(await call("read", "file://host/x"), undefined);
 });
 
 /**
@@ -240,6 +252,12 @@ test("grep with a secret search root is filtered by relative path too", async ()
 	const text = result?.content[0].text ?? "";
 	assert.ok(!text.includes("aws_secret_access_key"), "the credentials line survived");
 	assert.ok(text.includes("region = x"), "~/.aws/config should stay readable");
+});
+
+test("grep under a file:// search root is filtered too", async () => {
+	const result = await grepResult(pathToFileURL(join(homedir(), ".aws")).href, "credentials:2: aws_secret_access_key = x");
+	assert.ok(result, "the result should have been rewritten");
+	assert.ok(!result.content[0].text?.includes("aws_secret_access_key"), "the credentials line survived");
 });
 
 test("results with nothing to hide are left untouched", async () => {

@@ -1,5 +1,6 @@
 {
   "chain": [
+    "google/gemini-helium",
     "google/gemini-3.8-flash",
     "google/gemini-3.7-flash",
     "google/gemini-3.6-flash",
@@ -9,6 +10,6 @@
     "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/nvidia/nemotron-3.5-lightning:free"
   ],
-  "maxRotationsPerRun": 4,
+  "maxRotationsPerRun": 10,
   "waitAndResume": false
 }
