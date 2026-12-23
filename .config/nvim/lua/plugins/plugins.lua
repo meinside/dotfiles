@@ -2,7 +2,7 @@
 --
 -- File for plugins
 --
--- last update: 2026.08.28.
+-- last update: 2026.12.23.
 
 return {
 	-- colorschemes
@@ -14,11 +14,7 @@ return {
 			transparent_background = true,
 			show_end_of_buffer = true,
 			term_colors = true,
-			dim_inactive = {
-				enabled = true,
-				shade = "dark",
-				percentage = 0.15,
-			},
+			dim_inactive = { enabled = false }, -- gives inactive windows an opaque background; tint.nvim dims them instead
 			styles = {
 				comments = { "italic" },
 				conditionals = { "italic" },
@@ -47,6 +43,8 @@ return {
 						CursorLine = { bg = C.surface0 },
 						CursorLineNr = { fg = C.yellow, bold = true },
 						Pmenu = { bg = C.none },
+						TabLine = { bg = C.none },
+						LspSignatureActiveParameter = { bg = "#000000", fg = "#ff0000", style = { "bold" } },
 					}
 				end,
 			},
@@ -79,7 +77,9 @@ return {
 	{
 		"LazyVim/LazyVim",
 		opts = {
-			colorscheme = "catppuccin",
+			-- NOTE: not "catppuccin": nvim 0.12+ bundles a colorscheme of that name,
+			-- which would be loaded instead of the plugin (ignoring all `opts` above)
+			colorscheme = "catppuccin-nvim",
 		},
 	},
 
@@ -212,7 +212,7 @@ return {
 				local gs = package.loaded.gitsigns
 
 				local function map(mode, l, r, desc)
-					vim.keymap.set(mode, l, r, { buffer = buffer, desc = desc })
+					vim.keymap.set(mode, l, r, { buf = buffer, desc = desc })
 				end
 
 				-- Navigation
@@ -234,10 +234,10 @@ return {
 				-- Actions
 				map("n", "<leader>hs", gs.stage_hunk, "gitsigns: Stage hunk")
 				map("n", "<leader>hr", gs.reset_hunk, "gitsigns: Reset hunk")
-				map({ "n", "v" }, "<leader>hs", function()
+				map("x", "<leader>hs", function()
 					gs.stage_hunk({ vim.fn.line("."), vim.fn.line("v") })
 				end, "gitsigns: Stage hunk")
-				map({ "n", "v" }, "<leader>hr", function()
+				map("x", "<leader>hr", function()
 					gs.reset_hunk({ vim.fn.line("."), vim.fn.line("v") })
 				end, "gitsigns: Reset hunk")
 				map("n", "<leader>hS", gs.stage_buffer, "gitsigns: Stage buffer")
@@ -256,7 +256,6 @@ return {
 				end, "gitsigns: Set quickfix list all")
 				map("n", "<leader>hq", gs.setqflist, "gitsigns: Set quickfix list")
 				map("n", "<leader>tb", gs.toggle_current_line_blame, "gitsigns: Toggle blame")
-				map("n", "<leader>td", gs.toggle_deleted, "gitsigns: Toggle deleted")
 				map("n", "<leader>tw", gs.toggle_word_diff, "gitsigns: Toggle word diff")
 
 				-- Text object
@@ -279,6 +278,9 @@ return {
 	{ "mattn/gist-vim" },
 
 	-- tabline
+	--
+	-- NOTE: bufferline.nvim (LazyVim default) overwrites 'tabline', so disable it
+	{ "akinsho/bufferline.nvim", enabled = false },
 	{
 		"crispgm/nvim-tabline",
 		config = function()

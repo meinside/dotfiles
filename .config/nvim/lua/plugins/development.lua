@@ -134,11 +134,6 @@ return {
 				"zsh",
 			})
 			opts.highlight = { enable = true }
-			opts.rainbow = {
-				enable = true,
-				query = "rainbow-parens",
-				strategy = require("rainbow-delimiters").strategy.global,
-			}
 		end,
 	},
 	-- `:TSContext toggle` for toggling
@@ -264,50 +259,18 @@ return {
 		end,
 	},
 
-	-- code actions (needs LSP)
-	{
-		"aznhe21/actions-preview.nvim",
-		enabled = enabled_unless_low_perf,
-		config = function()
-			require("actions-preview").setup({
-				diff = {
-					algorithm = "patience",
-					ignore_whitespace = true,
-				},
-				backend = { "nui", "snacks" },
-			})
-		end,
-	},
-
 	-- debug adapter
 	{
 		"mfussenegger/nvim-dap",
 		enabled = enabled_unless_low_perf,
 		lazy = true,
-		config = function()
-			-- dap sign icons and colors (using extmark signs instead of deprecated vim.fn.sign_define)
-			local dap = require("dap")
-			dap.defaults.fallback.sign = {
-				breakpoint = { text = "•", texthl = "DiagnosticError" },
-				stopped = {
-					text = "",
-					texthl = "DiagnosticInfo",
-					linehl = "DiagnosticUnderlineInfo",
-					numhl = "DiagnosticInfo",
-				},
-				breakpoint_rejected = { text = "", texthl = "DiagnosticHint" },
-			}
-		end,
 	},
 	{
 		"jay-babu/mason-nvim-dap.nvim",
 		enabled = enabled_unless_low_perf,
-		config = function()
-			require("mason-nvim-dap").setup({
-				ensure_installed = custom.installable_debugger_names(), -- NOTE: .config/nvim/lua/custom/debuggers_sample.lua
-				automatic_installation = false,
-			})
-		end,
+		-- NOTE: use `opts`, not `config`: LazyVim calls `setup()` with these when nvim-dap loads
+		-- (debuggers are installed by mason.nvim, see ./lsps.lua)
+		opts = { automatic_installation = false },
 	},
 	{
 		"rcarriga/nvim-dap-ui",

@@ -4,7 +4,7 @@
 --
 -- https://www.lazyvim.org/keymaps
 --
--- last update: 2026.12.10.
+-- last update: 2026.12.23.
 
 -- copy, paste below, and comment the current line
 vim.keymap.set("n", "ycc", "yygccp", {
@@ -34,10 +34,7 @@ vim.keymap.set("n", "<leader>tM", function()
 end, { desc = "mouse: Toggle" })
 
 -- for toggling diagnostics: `\tD`
-vim.keymap.set("n", "<leader>tD", function()
-	vim.diagnostic.enable(not vim.diagnostic.is_enabled())
-	vim.notify("Toggled diagnostics " .. (vim.diagnostic.is_enabled() and "on" or "off"))
-end, { desc = "diagnostics: Toggle" })
+Snacks.toggle.diagnostics():map("<leader>tD")
 
 -- <Left> for folding, <Right> for unfolding
 vim.keymap.set("n", "<Left>", require("origami").h)
@@ -63,13 +60,8 @@ vim.keymap.set("n", "<leader>gc", ":FzfLua git_commits<CR>", {
 
 -- (lsp)
 --
--- for toggling inlay hint: `\li`
-vim.keymap.set("n", "<leader>li", function()
-	local enabled = not vim.lsp.inlay_hint.is_enabled({})
-	vim.lsp.inlay_hint.enable(enabled)
-
-	vim.notify("Toggled LSP inlay hints " .. (enabled and "on" or "off"))
-end, { desc = "lsp: Toggle inlay hint" })
+-- for toggling inlay hint (current buffer): `\li`
+Snacks.toggle.inlay_hints():map("<leader>li")
 
 -- (minimap)
 --
@@ -87,16 +79,7 @@ end, { desc = "minimap: Toggle" })
 -- (snacks.nvim)
 --
 -- `\ti` for toggling indent colors
-vim.keymap.set("n", "<leader>ti", function()
-	local indent = require("snacks").indent
-	if indent.enabled then
-		indent.disable()
-	else
-		indent.enable()
-	end
-
-	vim.notify("Toggled indent colors.")
-end, { desc = "Snacks: Toggle indent colors" })
+Snacks.toggle.indent():map("<leader>ti")
 
 -- (meow.yarn)
 vim.keymap.set("n", "<leader>yT", "<Cmd>MeowYarn type super<CR>", { desc = "Yarn: Super Types" })

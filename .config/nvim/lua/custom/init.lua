@@ -2,15 +2,10 @@
 --
 -- File for custom functions and variable/constants.
 --
--- last update: 2025.08.22.
+-- last update: 2026.12.23.
 
 local function lua_filepath(path)
-	local config_dir = os.getenv("XDG_CONFIG_HOME")
-	if config_dir == nil then
-		config_dir = vim.fn.expand("$HOME/.config")
-	end
-
-	return config_dir .. "/nvim/lua/" .. path
+	return vim.fn.stdpath("config") .. "/lua/" .. path
 end
 
 local tools = require("tools")
