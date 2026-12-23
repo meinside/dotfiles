@@ -2,7 +2,7 @@
 --
 -- File for plugins for development
 --
--- last update: 2026.07.24.
+-- last update: 2026.12.23.
 
 ------------------------------------------------
 -- imports
@@ -258,6 +258,7 @@ return {
 				},
 				query = {
 					[""] = "rainbow-delimiters",
+					vim = "rainbow-disabled", -- FIXME: new vim parser not supported, remove this line after fixed
 				},
 			})
 		end,
