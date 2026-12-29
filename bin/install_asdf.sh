@@ -5,7 +5,7 @@
 # Install asdf
 #
 # created on : 2022.04.14.
-# last update: 2026.09.23.
+# last update: 2026.12.29.
 
 set -euo pipefail
 
@@ -14,7 +14,7 @@ set -euo pipefail
 # frequently updated values
 
 # https://github.com/asdf-vm/asdf/releases
-readonly VERSION="0.20.2"
+readonly VERSION="0.20.3"
 
 ################################
 #
