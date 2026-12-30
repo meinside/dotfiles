@@ -17,8 +17,9 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ToolAnnotations } from "@earendil-works/pi-coding-agent";
 import {
@@ -163,14 +164,34 @@ function expand(path: string): string {
 	return path;
 }
 
-const protectedAbsolute = PROTECTED_PATHS.map(expand);
-const secretAbsolute = SECRET_PATHS.map(expand);
+/**
+ * `absolute` as the file system names it: symlinks followed and, where case is
+ * ignored (macOS), the stored letter case. `.native` is what restores the case. A
+ * part that does not exist or cannot be read is kept as written.
+ */
+function realPath(absolute: string): string {
+	for (let probe = absolute; ; probe = dirname(probe)) {
+		try {
+			return resolve(realpathSync.native(probe), relative(probe, absolute));
+		} catch {
+			if (dirname(probe) === probe) return absolute;
+		}
+	}
+}
 
-/** `true` when `target` is one of `guarded` or lives inside one of them. */
+/** Each path as listed and as the file system names it: a listed path can be a symlink too. */
+const guardedForms = (paths: string[]) => [...new Set(paths.map(expand).flatMap((path) => [path, realPath(path)]))];
+
+const protectedAbsolute = guardedForms(PROTECTED_PATHS);
+const secretAbsolute = guardedForms(SECRET_PATHS);
+
+/** `true` when `target`, as written or as the file system names it, is one of `guarded` or inside one. */
 function isCovered(guarded: string[], target: string, cwd: string): boolean {
 	const expanded = expand(target);
 	const absolute = isAbsolute(expanded) ? resolve(expanded) : resolve(cwd, expanded);
-	return guarded.some((entry) => absolute === entry || absolute.startsWith(entry + sep));
+	return [absolute, realPath(absolute)].some((path) =>
+		guarded.some((entry) => path === entry || path.startsWith(entry + sep)),
+	);
 }
 
 /** First policy a command trips, if any. */

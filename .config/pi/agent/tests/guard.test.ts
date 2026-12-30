@@ -7,7 +7,8 @@
  */
 
 import assert from "node:assert/strict";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -123,6 +124,27 @@ test("a file:// URL is guarded like the path it names", async () => {
 	assert.equal(await call("read", pathToFileURL(join(CWD, "README.md")).href), undefined, "an ordinary file stays readable");
 	// pi rejects a URL it cannot turn into a path; the guard must not throw first
 	assert.equal(await call("read", "file://host/x"), undefined);
+});
+
+test("a symlink is guarded like the path it leads to", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "guard-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	symlinkSync(CWD, join(dir, "agent"));
+	const secret = join(dir, "agent", "auth.json");
+	for (const toolName of ["read", "grep", "write", "edit"]) {
+		assert.equal((await call(toolName, secret))?.block, true, `${toolName} through a symlink should be blocked`);
+	}
+	assert.equal(await call("read", join(dir, "agent", "README.md")), undefined, "an ordinary file stays readable");
+	const result = await grepResult(dir, "agent/auth.json:3: <<<fake-secret>>>");
+	assert.ok(result, "grep output through a symlink should have been rewritten");
+});
+
+test("another letter case is guarded where the file system ignores case", async (t) => {
+	const secret = join(homedir(), ".CONFIG/pi/agent/auth.json");
+	if (!existsSync(join(homedir(), ".CONFIG/pi/agent"))) return t.skip("case-sensitive file system");
+	for (const toolName of ["read", "grep", "write", "edit"]) {
+		assert.equal((await call(toolName, secret))?.block, true, `${toolName} ${secret} should be blocked`);
+	}
 });
 
 /**
